@@ -1,0 +1,30 @@
+# Gitea Runner (formerly act_runner) config. Only non-default values are set;
+# `docker exec gitea-runner gitea-runner config generate` prints every option.
+# No secrets in here: the registration lives in ./data/.runner.
+
+log:
+  level: info
+
+runner:
+  file: .runner
+  # Jobs at once. Size it from what one job really holds (a few GB and a
+  # few cores is typical) against what the host has spare beside the rest of
+  # the stack. Memory is usually the limit, not CPU: the container's
+  # mem_limit in compose.apps.yml is the hard backstop, so going higher
+  # needs more RAM, not just a bigger number here.
+  capacity: 4
+  timeout: 3h
+  labels:
+    - "ubuntu-latest:docker://docker.gitea.com/runner-images:ubuntu-latest"
+    - "ubuntu-24.04:docker://docker.gitea.com/runner-images:ubuntu-24.04"
+    - "ubuntu-22.04:docker://docker.gitea.com/runner-images:ubuntu-22.04"
+
+container:
+  # Per-job ceiling, same as a GitHub-hosted runner's memory, so one runaway
+  # job is killed on its own instead of taking its neighbour down with it.
+  #
+  # --shm-size: Docker gives a container a 64 MB /dev/shm, a GitHub-hosted
+  # runner (a VM) has about half its RAM there. Test stacks that keep local
+  # state in /dev/shm die with "ENOSPC: no space left on device" at 64 MB. What is written there counts
+  # against the job's --memory.
+  options: --memory=8g --shm-size=4g

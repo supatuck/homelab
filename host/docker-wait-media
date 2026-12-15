@@ -1,0 +1,37 @@
+#!/bin/sh
+# Block docker.service until the NAS media share is really mounted.
+# Installed at /usr/local/sbin/docker-wait-media and run as ExecStartPre by
+# /etc/systemd/system/docker.service.d/mnt-media.conf.
+#
+# Why a loop instead of RequiresMountsFor=: a failed dependency is final. After
+# a power cycle the host can be up before the switch or the NAS, the first
+# CIFS mount attempt fails, and Docker then stays down until someone pokes
+# docker.socket. This retries forever and logs to the docker.service journal.
+#
+# Emergency bypass while the NAS is down (media paths will be EMPTY):
+#   touch /run/docker-skip-media-wait      # picked up within ~1 minute
+# /run is tmpfs, so the bypass cannot be forgotten across a reboot.
+
+MNT="${1:-/mnt/media}"
+NAS=192.0.2.20   # your NAS address
+SKIP=/run/docker-skip-media-wait
+UNIT="$(systemd-escape -p --suffix=mount "$MNT")"
+n=0
+
+while :; do
+    if findmnt -rno FSTYPE "$MNT" 2>/dev/null | grep -qx cifs; then
+        [ "$n" -gt 0 ] && echo "$MNT mounted after $n attempt(s); starting Docker"
+        exit 0
+    fi
+    if [ -e "$SKIP" ]; then
+        echo "WARNING: $SKIP exists; starting Docker WITHOUT $MNT (media paths will be empty)"
+        exit 0
+    fi
+    n=$((n + 1))
+    if systemctl start "$UNIT" >/dev/null 2>&1; then
+        continue
+    fi
+    if ping -c1 -W2 "$NAS" >/dev/null 2>&1; then reach=reachable; else reach=unreachable; fi
+    echo "$MNT not mounted (attempt $n, NAS $NAS $reach); retrying in 20s"
+    sleep 20
+done

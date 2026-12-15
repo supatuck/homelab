@@ -1,0 +1,665 @@
+services:
+  # ============================================
+  # Media & Dashboard
+  # ============================================
+  jellyfin:
+    # Pinned on purpose: 12.x upgrades rewrite the DB one-way, so bump this tag
+    # deliberately rather than via compose pull.
+    image: lscr.io/linuxserver/jellyfin:12.4ubu2604-ls57
+    container_name: jellyfin
+    restart: unless-stopped
+    # Pin a mac_address here if your router hands out DHCP reservations by
+    # MAC; otherwise docker assigns one per container recreate.
+    networks:
+      jellyfin_lan:
+        ipv4_address: 192.0.2.41
+      proxy:
+    volumes:
+      - ./jellyfin/config:/config
+      - ./jellyfin/cache:/cache
+      - /mnt/media:/data
+    environment:
+      - TZ=${TZ}
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - JELLYFIN_PublishedServerUrl=https://jellyfin.example.com
+      # The image ships the OpenCL loader but no Intel runtime, so Jellyfin's
+      # "-init_hw_device opencl=ocl@va" fails and every tone-mapped transcode
+      # (DV/HDR) dies before the first frame. Supplies libigdrcl.so for the Arc.
+      - DOCKER_MODS=linuxserver/mods:universal-package-install
+      - INSTALL_PACKAGES=intel-opencl-icd
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "992"   # render
+      - "44"    # video
+
+  # Tunarr: builds live-TV channels (M3U/XMLTV/HDHomeRun) from the Jellyfin
+  # libraries. Pinned on purpose: releases ship DB migrations that are not
+  # reversible, so bump this tag deliberately rather than via compose pull.
+  # No login of its own, so keep it LAN-only: host port 8010 (8000 is taken),
+  # plus tunarr.example.com in nginx-proxy-manager (that host must never be
+  # opened to the internet). The image runs as root and ignores PUID/PGID.
+  # Media is mounted read-only at /data, the same path Jellyfin reports, so
+  # Tunarr reads files from disk instead of streaming them through Jellyfin.
+  # VAAPI on the Arc is selected in Tunarr's transcode config (stored in its
+  # DB), not here.
+  tunarr:
+    image: chrisbenincasa/tunarr:2026.11.3
+    container_name: tunarr
+    restart: unless-stopped
+    ports:
+      - "8010:8000"
+    networks:
+      - proxy
+    volumes:
+      - ./tunarr/data:/config/tunarr
+      - /mnt/media:/data:ro
+    environment:
+      - TZ=${TZ}
+      - TUNARR_LOG_LEVEL=info
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "992"   # render
+      - "44"    # video
+    labels:
+      - "autoheal=true"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -m 10 http://localhost:8000/api/version -o /dev/null || exit 1"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 90s
+
+  # Dispatcharr: stream and guide manager for free, ad-supported (FAST)
+  # live-TV channels. You give it source playlists (M3U) and XMLTV guides; it
+  # remuxes the best HLS variant (no transcoding), can fail over to a backup
+  # stream, and serves one M3U + XMLTV that a Jellyfin M3U tuner reads at
+  # http://pia-us:9191/output/{m3u,epg}. Tunarr channels do NOT go through it.
+  # All-in-one image (its own Postgres + Redis inside), data on local disk in
+  # ./dispatcharr/data; the DB password is in ./dispatcharr/secrets.env
+  # (untracked; copy secrets.env.example). No media mount, no host port:
+  # reached via dispatcharr.example.com (forward to pia-us:9191; keep it
+  # LAN/VPN only). Pinned: releases run DB migrations, so bump the tag
+  # deliberately.
+  # It lives in the pia-us VPN namespace (see compose.download.yml): no network
+  # of its own, so other containers reach it as pia-us:9191 and the name
+  # "dispatcharr" does not resolve. Redis/Celery use 127.0.0.1 because
+  # "localhost" is ::1 first there and pia-us drops all IPv6. Healthcheck: if
+  # pia-us is restarted, this container keeps a dead namespace with no eth0;
+  # it then goes unhealthy and autoheal restarts it onto the new one. Tunnel
+  # loss itself is pia-us's own healthcheck's job.
+  # The VPN is optional: without it, replace network_mode/depends_on with
+  # `networks: [proxy]`, drop the eth0 test from the healthcheck, and reach it
+  # as dispatcharr:9191.
+  dispatcharr:
+    image: ghcr.io/dispatcharr/dispatcharr:0.34.1
+    container_name: dispatcharr
+    restart: unless-stopped
+    network_mode: "service:pia-us"
+    depends_on:
+      pia-us:
+        condition: service_healthy
+    labels:
+      - "autoheal=true"
+    healthcheck:
+      test: ["CMD-SHELL", "grep -q 'eth0:' /proc/net/dev && curl -sf -m 10 http://127.0.0.1:9191/api/core/version/ -o /dev/null || exit 1"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 120s
+    volumes:
+      - ./dispatcharr/data:/data
+    env_file:
+      - ./dispatcharr/secrets.env
+    environment:
+      - TZ=${TZ}
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - DISPATCHARR_ENV=aio
+      - REDIS_HOST=127.0.0.1
+      - CELERY_BROKER_URL=redis://127.0.0.1:6379/0
+      - DISPATCHARR_LOG_LEVEL=info
+
+  # ============================================
+  # Media Management (*arr Stack)
+  # ============================================
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    container_name: flaresolverr
+    restart: unless-stopped
+    ports:
+      - "8191:8191"
+    environment:
+      - TZ=${TZ}
+      - LOG_LEVEL=info
+    networks:
+      - proxy
+
+  byparr:
+    image: ghcr.io/thephaseless/byparr:latest
+    container_name: byparr
+    restart: unless-stopped
+    ports:
+      - "8192:8191"
+    environment:
+      - TZ=${TZ}
+    networks:
+      - proxy
+
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    container_name: prowlarr
+    restart: unless-stopped
+    ports:
+      - "9200:9696"
+    volumes:
+      - ./prowlarr/config:/config
+    environment:
+      - TZ=${TZ}
+      - PUID=${PUID}
+      - PGID=${PGID}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - proxy
+
+  radarr:
+    image: lscr.io/linuxserver/radarr:latest
+    container_name: radarr
+    restart: unless-stopped
+    ports:
+      - "9300:7878"
+    volumes:
+      - ./radarr/config:/config
+      - /mnt/media:/data
+    environment:
+      - TZ=${TZ}
+      - PUID=${PUID}
+      - PGID=${PGID}
+    networks:
+      - proxy
+
+  radarr4k:
+    image: lscr.io/linuxserver/radarr:latest
+    container_name: radarr4k
+    restart: unless-stopped
+    ports:
+      - "9301:7878"
+    volumes:
+      - ./radarr4k/config:/config
+      - /mnt/media:/data
+    environment:
+      - TZ=${TZ}
+      - PUID=${PUID}
+      - PGID=${PGID}
+    networks:
+      - proxy
+
+  sonarr:
+    image: lscr.io/linuxserver/sonarr:latest
+    container_name: sonarr
+    restart: unless-stopped
+    ports:
+      - "9400:8989"
+    volumes:
+      - ./sonarr/config:/config
+      - /mnt/media:/data
+    environment:
+      - TZ=${TZ}
+      - PUID=${PUID}
+      - PGID=${PGID}
+    networks:
+      - proxy
+
+  sonarr4k:
+    image: lscr.io/linuxserver/sonarr:latest
+    container_name: sonarr4k
+    restart: unless-stopped
+    ports:
+      - "9401:8989"
+    volumes:
+      - ./sonarr4k/config:/config
+      - /mnt/media:/data
+    environment:
+      - TZ=${TZ}
+      - PUID=${PUID}
+      - PGID=${PGID}
+    networks:
+      - proxy
+
+  configarr:
+    # Configarr (https://configarr.de): keeps naming and the five resolution
+    # custom formats (2160p/1080p/720p/576p/480p) identical on sonarr,
+    # sonarr4k, radarr, radarr4k, and adds "block bad releases" rules (TRaSH
+    # unwanted formats scored -10000 on the existing profiles; see the header
+    # of config.yml). Scoped so it cannot change which acceptable releases are
+    # preferred: no TRaSH profiles/templates, no quality definitions, no
+    # positive scores, no delete_unmanaged_*. Config: ./configarr/config/
+    # config.yml (+ cfs/ local format copy); API keys in
+    # ./configarr/config/secrets.yml (mode 600,
+    # untracked). Run-to-completion job, not a daemon: it exits after one sync,
+    # so restart must stay "no". "docker compose up -d" runs it once; the
+    # configarr-scheduler below re-starts it weekly. Manual runs:
+    #   docker compose run --rm -e DRY_RUN=true configarr   (preview)
+    #   docker compose run --rm configarr                   (apply)
+    # ./configarr/repos is a TRaSH/recyclarr git cache it clones on every run
+    # (the bad-release formats come from it). Pinned: bump deliberately.
+    image: ghcr.io/raydak-labs/configarr:1.41.1
+    container_name: configarr
+    restart: "no"
+    user: "${PUID}:${PGID}"
+    # Stopped between runs by design, so keep it off Glance's container list
+    # (it would always show as down).
+    labels:
+      glance.hide: "true"
+    volumes:
+      - ./configarr/config:/app/config
+      - ./configarr/repos:/app/repos
+    environment:
+      - TZ=${TZ}
+    networks:
+      - proxy
+
+  configarr-scheduler:
+    # Ofelia (https://github.com/mcuadros/ofelia), the scheduler Configarr's
+    # docs recommend (Configarr has no built-in schedule). Its only job is to
+    # "docker start" the stopped configarr container every Monday 04:00
+    # (6-field cron, seconds first). Needs the Docker socket (read-only mount,
+    # but the API is still root-equivalent). To pause the weekly sync:
+    # docker compose stop configarr-scheduler.
+    image: mcuadros/ofelia:0.3.23
+    container_name: configarr-scheduler
+    restart: unless-stopped
+    command: daemon --docker -f label=ofelia.scheduler=configarr
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      - TZ=${TZ}
+    labels:
+      ofelia.enabled: "true"
+      ofelia.scheduler: "configarr"
+      ofelia.job-run.configarr.schedule: "0 0 4 * * 1"
+      ofelia.job-run.configarr.container: "configarr"
+
+  houndarr:
+    # Paced backlog searcher (https://github.com/av1155/houndarr): asks the four
+    # Sonarr/Radarr instances to search a couple of missing/cutoff-unmet items
+    # per hour, only 01:00-06:00, instead of a bulk "Search All Missing".
+    # Instances, limits and the admin login are set in its web UI and live in
+    # ./houndarr/data (SQLite DB + houndarr.masterkey). That folder holds the
+    # arr API keys (encrypted, but the master key sits next to them) -- keep it
+    # untracked. Young project: pinned on purpose, bump the tag deliberately.
+    # Plain HTTP only, so the port is bound to loopback; use
+    # houndarr.example.com.
+    image: ghcr.io/av1155/houndarr:v1.13.4
+    container_name: houndarr
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8877:8877"
+    volumes:
+      - ./houndarr/data:/data
+    environment:
+      - TZ=${TZ}
+      - PUID=${PUID}
+      - PGID=${PGID}
+      # Behind NPM with HTTPS: Secure cookies, and trust X-Forwarded-For from
+      # the proxy network so the login rate limiter sees real client IPs. Set
+      # this to your proxy network's subnet:
+      #   docker network inspect proxy -f '{{(index .IPAM.Config 0).Subnet}}'
+      - HOUNDARR_SECURE_COOKIES=true
+      - HOUNDARR_TRUSTED_PROXIES=172.18.0.0/16
+    networks:
+      - proxy
+
+  cleanuparr:
+    # Queue janitor (https://github.com/Cleanuparr/Cleanuparr): removes stalled,
+    # failed-import and malware downloads that the four Sonarr/Radarr instances
+    # started, blocklists them in the arr and asks it for a replacement. Talks
+    # only to the arr APIs and the download clients (pia-wireguard:8081/8085);
+    # no /data mount on purpose, so it never touches the CIFS media share.
+    # Instances, rules, DRY RUN switch and the admin login live in its SQLite
+    # DBs under ./cleanuparr/config (holds arr/SABnzbd API keys: keep
+    # untracked). Keep its own login on; never enable "Disable Auth for Local
+    # Addresses" / "Trust Forwarded Headers" (CVE-2026-44183/44184). Pinned:
+    # >= 2.11.1 is required (GHSA-3fm3-83p4-jg22), bump deliberately.
+    # No host port: reached only via cleanuparr.example.com.
+    image: ghcr.io/cleanuparr/cleanuparr:2.11.3
+    container_name: cleanuparr
+    restart: unless-stopped
+    volumes:
+      - ./cleanuparr/config:/config
+    environment:
+      - TZ=${TZ}
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - UMASK=022
+      - PORT=11011
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11011/health"]
+      interval: 60s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    networks:
+      - proxy
+
+  checkrr:
+    image: aetaric/checkrr:latest
+    container_name: checkrr
+    restart: unless-stopped
+    ports:
+      - "8585:8585"
+    volumes:
+      # Create this file before first start (see checkrr's README for the
+      # format) -- otherwise docker creates a directory at the path.
+      - ./checkrr/config/checkrr.yaml:/etc/checkrr/checkrr.yaml:ro
+      - ./checkrr/config:/config
+      - /mnt/media:/data
+    environment:
+      - TZ=${TZ}
+    networks:
+      - proxy
+
+  tdarr:
+    # Tracks :latest (3.x runs the Rust rewrite of server and node by default,
+    # same DB2 on disk). History worth knowing: 2.86.01 hot-looped retrying
+    # inotify watchers against the CIFS media mount (~490 ENOSPC/sec, a full
+    # CPU core, unrotated log) where inotify cannot work at all -- see the
+    # Storage note in README. 3.x settles to <1% CPU once the folder watches
+    # have started. If a pull ever pins a core again, turn Folder Watch off in
+    # each library (it never fires on CIFS anyway) or pin the last good tag.
+    image: ghcr.io/haveagitgat/tdarr:latest
+    container_name: tdarr
+    restart: unless-stopped
+    ports:
+      - "8265:8265"
+      - "8266:8266"
+    volumes:
+      - ./tdarr/server:/app/server
+      - ./tdarr/configs:/app/configs
+      - ./tdarr/logs:/app/logs
+      - /mnt/media:/data
+      - ./tdarr/transcode_cache:/temp
+    environment:
+      - TZ=${TZ}
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - serverIP=0.0.0.0
+      - serverPort=8266
+      - webUIPort=8265
+      - internalNode=true
+      - inContainer=true
+      - ffmpegVersion=7
+      - nodeName=InternalNode
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "992"   # render
+      - "44"    # video
+    networks:
+      - proxy
+
+  bazarr:
+    image: lscr.io/linuxserver/bazarr:latest
+    container_name: bazarr
+    restart: unless-stopped
+    ports:
+      - "9500:6767"
+    volumes:
+      - ./bazarr/config:/config
+      - /mnt/media:/data
+    environment:
+      - TZ=${TZ}
+      - PUID=${PUID}
+      - PGID=${PGID}
+    networks:
+      - proxy
+
+  bazarr4k:
+    image: lscr.io/linuxserver/bazarr:latest
+    container_name: bazarr4k
+    restart: unless-stopped
+    ports:
+      - "9501:6767"
+    volumes:
+      - ./bazarr4k/config:/config
+      - /mnt/media:/data
+    environment:
+      - TZ=${TZ}
+      - PUID=${PUID}
+      - PGID=${PGID}
+    networks:
+      - proxy
+
+  # Whisper speech-to-text (subgen, whisper.cpp) for Bazarr's "Whisper"
+  # provider: Bazarr extracts the audio itself and POSTs it to /asr, so no
+  # media mount, no webhooks and no TRANSCRIBE_FOLDERS (nothing to scan).
+  # Vulkan image runs on the Arc via /dev/dri (log line "whisper.cpp is using
+  # GPU device"). Endpoint for Bazarr: http://whisper:9000. No host port
+  # (9000 is taken); models download to ./whisper/models on first use. CPU and
+  # memory capped so a long job cannot starve Jellyfin. Pinned tag: the
+  # project moved engines in 2026.11, so bump deliberately.
+  whisper:
+    image: mccloud/subgen:2026.11.5-vulkan
+    container_name: whisper
+    restart: unless-stopped
+    volumes:
+      - ./whisper/models:/subgen/models
+    environment:
+      - TZ=${TZ}
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - MODEL_PATH=/subgen/models
+      - WHISPER_MODEL=large-v3-turbo-q5_0
+      - CONCURRENT_TRANSCRIPTIONS=1
+      - WHISPER_THREADS=4
+      - DEBUG=False
+      - UPDATE=False
+      - PROCESS_ADDED_MEDIA=False
+      - PROCESS_MEDIA_ON_PLAY=False
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "992"   # render
+      - "44"    # video
+    cpus: 4
+    mem_limit: 6g
+    networks:
+      - proxy
+
+  jellyseerr:
+    image: ghcr.io/seerr-team/seerr:latest
+    container_name: jellyseerr
+    restart: unless-stopped
+    ports:
+      - "9600:5055"
+    volumes:
+      - ./jellyseerr/config:/app/config
+    environment:
+      - TZ=${TZ}
+    networks:
+      - proxy
+
+  # Wizarr: invitation links and onboarding for new Jellyfin users. Talks to
+  # Jellyfin over the proxy network (http://jellyfin:8096) and shows invitees
+  # https://jellyfin.example.com. No host port on purpose: it is reached only
+  # via wizarr.example.com in nginx-proxy-manager, which is what makes
+  # trusting the X-Forwarded-* headers safe (per-visitor rate limits, Secure
+  # cookies). Pinned: releases carry DB migrations, bump deliberately.
+  wizarr:
+    image: ghcr.io/wizarrrr/wizarr:v2026.12.0
+    container_name: wizarr
+    restart: unless-stopped
+    volumes:
+      - ./wizarr/data:/data
+    environment:
+      - TZ=${TZ}
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - DISABLE_BUILTIN_AUTH=false
+      - TRUST_PROXY_HEADERS=true
+      - PROXY_FIX_X_FOR=1
+      - PROXY_FIX_X_PROTO=1
+      - PROXY_FIX_X_HOST=1
+      - PROXY_FIX_X_PORT=1
+      - PROXY_FIX_X_PREFIX=1
+      - WEBAUTHN_RP_ID=wizarr.example.com
+      - WEBAUTHN_ORIGIN=https://wizarr.example.com
+    networks:
+      - proxy
+
+  # Pinchflat: downloads YouTube channels/playlists on a schedule (yt-dlp)
+  # into /mnt/media/youtube, laid out as TV shows (season = year) with NFO and
+  # thumbnails for a Jellyfin "YouTube" library. Sources and media profiles
+  # live in its SQLite DB under ./pinchflat/config. No login (basic auth is
+  # off), so no host port: reached only via pinchflat.example.com (LAN/VPN
+  # only; never open it to the internet). Downloads go out the host
+  # connection, not the VPN. Runs as PUID:PGID as the docs recommend (the
+  # image defaults to root). Pinned by digest: upstream stopped pushing
+  # versioned image tags after v2025.6.6. A user script under
+  # ./pinchflat/config/extras/user-scripts/lifecycle can tell Jellyfin about
+  # each finished download (it would hold a Jellyfin API key: keep untracked).
+  pinchflat:
+    image: ghcr.io/kieraneglin/pinchflat:latest@sha256:01b4f98aabaf3f5fe394213f7a32578c9e84e42080f52e2f8334021a4473b202
+    container_name: pinchflat
+    restart: unless-stopped
+    user: "${PUID}:${PGID}"
+    volumes:
+      - ./pinchflat/config:/config
+      - /mnt/media/youtube:/downloads
+    environment:
+      - TZ=${TZ}
+    networks:
+      - proxy
+
+  # Jellystat: watch statistics and play history for Jellyfin. Reads only
+  # Jellyfin's API (http://jellyfin:8096, dedicated API key set in its own
+  # settings/DB), never the media share, so no /data mount. 1.1.12 sends
+  # "Authorization: MediaBrowser Token=..." and works with Jellyfin 12.
+  # Its own Postgres below on local disk; DB credentials and JWT secret are
+  # in ./jellystat/secrets.env (untracked; copy secrets.env.example). No host
+  # port: reached via jellystat.example.com. Pinned: bump deliberately (DB
+  # migrations).
+  jellystat-db:
+    image: postgres:18.7-alpine
+    container_name: jellystat-db
+    restart: unless-stopped
+    shm_size: 1gb
+    env_file:
+      - ./jellystat/secrets.env
+    environment:
+      - TZ=${TZ}
+      # postgres 18 images default PGDATA to /var/lib/postgresql/18/docker;
+      # pin it to the bind-mounted path (same trap as gitea-db).
+      - PGDATA=/var/lib/postgresql/data
+    volumes:
+      - ./jellystat/db:/var/lib/postgresql/data
+    networks:
+      - proxy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  jellystat:
+    image: cyfershepard/jellystat:1.1.12
+    container_name: jellystat
+    restart: unless-stopped
+    depends_on:
+      jellystat-db:
+        condition: service_healthy
+    env_file:
+      - ./jellystat/secrets.env
+    environment:
+      - TZ=${TZ}
+      - POSTGRES_IP=jellystat-db
+      - POSTGRES_PORT=5432
+    volumes:
+      - ./jellystat/backup-data:/app/backend/backup-data
+    networks:
+      - proxy
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3000/auth/isConfigured || exit 1"]
+      interval: 60s
+      timeout: 30s
+      retries: 5
+      start_period: 30s
+
+  # Audiobookshelf: audiobook and podcast server (web player + mobile apps).
+  # Runs as PUID:PGID via user: (the image ignores PUID/PGID). SQLite DB in
+  # ./audiobookshelf/config and covers/logs/its own weekly backups in
+  # ./audiobookshelf/metadata, both on local disk (the docs warn the DB must
+  # not live on a network share). Only the two library folders of the share
+  # are mounted, never the whole of /mnt/media. Turn the folder watcher off in
+  # both libraries (inotify does not work over CIFS) and schedule scans.
+  # No host port: reached via audiobookshelf.example.com (websockets required).
+  # Pinned: bump deliberately (DB migrations).
+  audiobookshelf:
+    image: ghcr.io/advplyr/audiobookshelf:2.38.0
+    container_name: audiobookshelf
+    restart: unless-stopped
+    user: "${PUID}:${PGID}"
+    volumes:
+      - ./audiobookshelf/config:/config
+      - ./audiobookshelf/metadata:/metadata
+      - /mnt/media/audiobooks:/audiobooks
+      - /mnt/media/podcasts:/podcasts
+    environment:
+      - TZ=${TZ}
+    networks:
+      - proxy
+
+  # AudioBookRequest: "Jellyseerr for audiobooks". Search Audible's catalogue,
+  # click request, and it picks the best release from Prowlarr (category 3030
+  # Audio/Audiobook) and has Prowlarr hand it to SABnzbd (category
+  # "audiobooks"). It does not move files: SABnzbd's audiobooks category runs
+  # ./sabnzbd/config/scripts/audiobooks-import.py, which files the finished
+  # download into /mnt/media/audiobooks/<Author>/<Title>/ and asks
+  # Audiobookshelf to scan. ABR itself mounts no media at all. SQLite DB in
+  # ./audiobookrequest/config. Root login is seeded from
+  # ./audiobookrequest/secrets.env (untracked; copy secrets.env.example).
+  # No host port: reached via audiobookrequest.example.com. Health: /api/health.
+  audiobookrequest:
+    image: markbeep/audiobookrequest:2.0.3
+    container_name: audiobookrequest
+    restart: unless-stopped
+    user: "${PUID}:${PGID}"
+    env_file:
+      - ./audiobookrequest/secrets.env
+    environment:
+      - TZ=${TZ}
+      - ABR_APP__DEFAULT_REGION=us
+      - ABR_APP__FORWARDED_ALLOW_IPS=*
+    volumes:
+      - ./audiobookrequest/config:/config
+    networks:
+      - proxy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8000/api/health || exit 1"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  # Jackett: indexer proxy, only for indexers Prowlarr has no definition for.
+  # Prowlarr reads each one as a Generic Torznab indexer at
+  # http://jackett:9117; AudioBookRequest then searches it through Prowlarr.
+  # Its UI has no login, so keep it LAN/VPN only. Pinned; bump deliberately.
+  # Health: /health.
+  jackett:
+    image: lscr.io/linuxserver/jackett:v0.25.77-ls54
+    container_name: jackett
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ}
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - AUTO_UPDATE=false
+    volumes:
+      - ./jackett/config:/config
+    networks:
+      - proxy

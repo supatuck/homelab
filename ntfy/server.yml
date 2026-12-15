@@ -1,0 +1,22 @@
+# ntfy server config (self-hosted, LAN/VPN only via ntfy.example.com).
+# Users, ACLs and tokens live in /var/lib/ntfy/user.db (managed with the
+# "ntfy user|access|token" CLI inside the container), not here.
+base-url: "https://ntfy.example.com"
+listen-http: ":80"
+behind-proxy: true
+
+# Message cache: lets phones/clients fetch messages they missed while offline.
+cache-file: "/var/cache/ntfy/cache.db"
+cache-duration: "72h"
+
+# Access control: nothing is readable or writable without an account/token.
+auth-file: "/var/lib/ntfy/user.db"
+auth-default-access: "deny-all"
+enable-login: true
+require-login: true
+enable-signup: false
+
+# Attachments are off (no attachment-cache-dir set).
+
+# upstream-base-url is deliberately NOT set: it would contact ntfy.sh.
+# iPhone push stays delayed until the app polls; see README for the trade-off.

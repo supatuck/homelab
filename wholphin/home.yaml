@@ -1,0 +1,22 @@
+# Library ids are per server: GET /Library/VirtualFolders (ItemId) on yours.
+version: 1
+rows:
+  - type: ContinueWatchingCombined
+  - type: RecentlyAdded
+    parentId: REPLACE-WITH-MOVIES-LIBRARY-ID   # Movies
+  - type: RecentlyAdded
+    parentId: REPLACE-WITH-SHOWS-LIBRARY-ID   # Shows
+  - type: ByParent
+    parentId: REPLACE-WITH-COLLECTIONS-LIBRARY-ID   # Collections
+    recursive: false
+    sort:
+      sort: SortName
+      direction: Ascending
+  - type: Favorite
+    kind: Movie
+  - type: Favorite
+    kind: Series
+  - type: Genres
+    parentId: REPLACE-WITH-MOVIES-LIBRARY-ID   # Movies
+  - type: Genres
+    parentId: REPLACE-WITH-SHOWS-LIBRARY-ID   # Shows

@@ -1,0 +1,231 @@
+# Configarr (https://configarr.de) -- keeps naming and the five resolution
+# custom formats identical on sonarr, sonarr4k, radarr, radarr4k, and adds
+# "block bad releases" rules.
+#
+# Scope is deliberately narrow: it must NOT change which acceptable releases
+# are preferred.
+#   - no TRaSH/recyclarr templates (include), no quality_profiles,
+#     no quality_definition, no delete_unmanaged_* options; the quality
+#     profiles stay server-managed, Configarr only sets custom format scores
+#     on them (assign_scores_to on a server-only profile touches scores only)
+#   - the resolution CFs are not assigned to any profile (no assign_scores_to),
+#     so their scores stay whatever the profile has
+#   - media_naming_api only sends the keys listed; every other naming field
+#     (colon replacement, multi-episode style, specials folder...) is left alone
+# Unmanaged custom formats (anything you created by hand) are not touched.
+#
+# Bad-release rules (TRaSH "Unwanted" formats, rejections only, -10000 each,
+# assigned to every profile; profiles keep minimum custom format score 0 so a
+# matching release is rejected). No x265/HEVC penalty, no positive tiers.
+#   LQ is TRaSH's stock list. To stop blocking a group, copy TRaSH's lq.json
+#   into cfs/ under a local trash_id, remove that group and use the copy here.
+#   Sonarr's BR-DISK is a local copy (cfs/local-br-disk-sonarr.json) showing
+#   how to exempt one release group whose 2160p "BluRay ... HEVC" encodes
+#   TRaSH's title pattern mistakes for disc images (placeholder name
+#   ExampleGroup; put your own in or use TRaSH's BR-DISK id instead).
+#   That copy does not follow TRaSH updates; everything else does.
+#   Cam/telesync/screener copies are already refused by the profiles'
+#   allowed qualities (TRaSH has no separate CF for them).
+#   Upgrade guard, set in each app (NOT by Configarr, which leaves those
+#   profile fields alone): give each profile a large "Minimum Custom Format
+#   Score Increment" (e.g. 100000), so an existing file that matches a rule
+#   is never replaced just because a release without the -10000 shows up.
+#   Profile names below (HD-1080p, Ultra-HD) are the apps' stock ones; add
+#   your own profiles to each assign_scores_to list.
+#   To turn ONE rule off: change -10000 to 0 on that rule's assign_scores_to
+#   line (all profiles on the line) and run Configarr. Deleting the line
+#   instead would leave the last score in place on the server.
+#
+# To change naming: edit media_naming_api under sonarr.sonarr (Sonarr + 4K)
+# or radarr.radarr (Radarr + 4K); the 4K instances reuse them via YAML
+# aliases. Preview from the repo root with
+#   docker compose run --rm -e DRY_RUN=true configarr
+# and apply with
+#   docker compose run --rm configarr
+# (or wait for the weekly Ofelia run, Mondays 04:00). API keys come from
+# secrets.yml (mode 600, untracked): one line per key named below, e.g.
+#   SONARR_API_KEY: <key from Sonarr > Settings > General>
+
+sonarrEnabled: true
+radarrEnabled: true
+whisparrEnabled: false
+readarrEnabled: false
+lidarrEnabled: false
+
+# Local custom format JSON files (the trimmed LQ copies).
+localCustomFormatsPath: /app/config/cfs
+
+# Local custom formats. Resolution values: 2160/1080/720/576/480 (the
+# Resolution select's enum value). trash_id is only Configarr's handle.
+customFormatDefinitions:
+  - trash_id: local-res-2160p
+    trash_scores:
+      default: 0
+    name: 2160p
+    includeCustomFormatWhenRenaming: true
+    specifications:
+      - name: 2160p
+        implementation: ResolutionSpecification
+        negate: false
+        required: true
+        fields:
+          value: 2160
+  - trash_id: local-res-1080p
+    trash_scores:
+      default: 0
+    name: 1080p
+    includeCustomFormatWhenRenaming: true
+    specifications:
+      - name: 1080p
+        implementation: ResolutionSpecification
+        negate: false
+        required: true
+        fields:
+          value: 1080
+  - trash_id: local-res-720p
+    trash_scores:
+      default: 0
+    name: 720p
+    includeCustomFormatWhenRenaming: true
+    specifications:
+      - name: 720p
+        implementation: ResolutionSpecification
+        negate: false
+        required: true
+        fields:
+          value: 720
+  - trash_id: local-res-576p
+    trash_scores:
+      default: 0
+    name: 576p
+    includeCustomFormatWhenRenaming: true
+    specifications:
+      - name: 576p
+        implementation: ResolutionSpecification
+        negate: false
+        required: true
+        fields:
+          value: 576
+  - trash_id: local-res-480p
+    trash_scores:
+      default: 0
+    name: 480p
+    includeCustomFormatWhenRenaming: true
+    specifications:
+      - name: 480p
+        implementation: ResolutionSpecification
+        negate: false
+        required: true
+        fields:
+          value: 480
+
+sonarr:
+  sonarr:
+    base_url: http://sonarr:8989
+    api_key: !secret SONARR_API_KEY
+    custom_formats:
+      - &resolution_cfs
+        trash_ids:
+          - local-res-2160p
+          - local-res-1080p
+          - local-res-720p
+          - local-res-576p
+          - local-res-480p
+      # bad-release rules
+      - trash_ids: [local-br-disk-sonarr] # BR-DISK (local copy, one group exempt, see header)
+        assign_scores_to: [{name: HD-1080p, score: -10000}]
+      - trash_ids: [9c11cd3f07101cdba90a2d81cf0e56b4] # LQ
+        assign_scores_to: [{name: HD-1080p, score: -10000}]
+      - trash_ids: [e2315f990da2e2cbfc9fa5b7a6fcfe48] # LQ (Release Title)
+        assign_scores_to: [{name: HD-1080p, score: -10000}]
+      - trash_ids: [fbcb31d8dabd2a319072b84fc0b7249c] # Extras
+        assign_scores_to: [{name: HD-1080p, score: -10000}]
+      - trash_ids: [23297a736ca77c0fc8e70f8edd7ee56c] # Upscaled
+        assign_scores_to: [{name: HD-1080p, score: -10000}]
+      - trash_ids: [32b367365729d530ca1c124a0b180c64] # Bad Dual Groups
+        assign_scores_to: [{name: HD-1080p, score: -10000}]
+      - trash_ids: [69aa1e159f97d860440b04cd6d590c4f] # Language: Not English
+        assign_scores_to: [{name: HD-1080p, score: -10000}]
+    media_naming_api: &sonarr_naming
+      renameEpisodes: true
+      standardEpisodeFormat: "{Series TitleWithoutYear} - S{season:00}E{episode:00} - {Episode Title} {Custom Formats}"
+      dailyEpisodeFormat: "{Series TitleWithoutYear} - {Air-Date} - {Episode Title} {Custom Formats}"
+      animeEpisodeFormat: "{Series TitleWithoutYear} - S{season:00}E{episode:00} - {Episode Title} {Custom Formats}"
+      seriesFolderFormat: "{Series TitleYear}"
+      seasonFolderFormat: "Season {season}"
+  sonarr4k:
+    base_url: http://sonarr4k:8989
+    api_key: !secret SONARR4K_API_KEY
+    custom_formats:
+      - *resolution_cfs
+      # bad-release rules
+      - trash_ids: [local-br-disk-sonarr] # BR-DISK (local copy, one group exempt, see header)
+        assign_scores_to: [{name: Ultra-HD, score: -10000}]
+      - trash_ids: [9c11cd3f07101cdba90a2d81cf0e56b4] # LQ
+        assign_scores_to: [{name: Ultra-HD, score: -10000}]
+      - trash_ids: [e2315f990da2e2cbfc9fa5b7a6fcfe48] # LQ (Release Title)
+        assign_scores_to: [{name: Ultra-HD, score: -10000}]
+      - trash_ids: [fbcb31d8dabd2a319072b84fc0b7249c] # Extras
+        assign_scores_to: [{name: Ultra-HD, score: -10000}]
+      - trash_ids: [23297a736ca77c0fc8e70f8edd7ee56c] # Upscaled
+        assign_scores_to: [{name: Ultra-HD, score: -10000}]
+      - trash_ids: [32b367365729d530ca1c124a0b180c64] # Bad Dual Groups
+        assign_scores_to: [{name: Ultra-HD, score: -10000}]
+      - trash_ids: [69aa1e159f97d860440b04cd6d590c4f] # Language: Not English
+        assign_scores_to: [{name: Ultra-HD, score: -10000}]
+    media_naming_api: *sonarr_naming
+
+radarr:
+  radarr:
+    base_url: http://radarr:7878
+    api_key: !secret RADARR_API_KEY
+    custom_formats:
+      - *resolution_cfs
+      # bad-release rules
+      - trash_ids: [ed38b889b31be83fda192888e2286d83] # BR-DISK
+        assign_scores_to: [{name: HD-1080p, score: -10000}]
+      - trash_ids: [90a6f9a284dff5103f6346090e6280c8] # LQ
+        assign_scores_to: [{name: HD-1080p, score: -10000}]
+      - trash_ids: [e204b80c87be9497a8a6eaff48f72905] # LQ (Release Title)
+        assign_scores_to: [{name: HD-1080p, score: -10000}]
+      - trash_ids: [b8cd450cbfa689c0259a01d9e29ba3d6] # 3D
+        assign_scores_to: [{name: HD-1080p, score: -10000}]
+      - trash_ids: [0a3f082873eb454bde444150b70253cc] # Extras
+        assign_scores_to: [{name: HD-1080p, score: -10000}]
+      - trash_ids: [bfd8eb01832d646a0a89c4deb46f8564] # Upscaled
+        assign_scores_to: [{name: HD-1080p, score: -10000}]
+      - trash_ids: [c465ccc73923871b3eb1802042331306] # Line/Mic Dubbed
+        assign_scores_to: [{name: HD-1080p, score: -10000}]
+      - trash_ids: [b6832f586342ef70d9c128d40c07b872] # Bad Dual Groups
+        assign_scores_to: [{name: HD-1080p, score: -10000}]
+      - trash_ids: [0dc8aec3bd1c47cd6c40c46ecd27e846] # Language: Not English
+        assign_scores_to: [{name: HD-1080p, score: -10000}]
+    media_naming_api: &radarr_naming
+      renameMovies: true
+      standardMovieFormat: "{Movie Title} ({Release Year}) {Edition Tags} {Custom Formats}"
+      movieFolderFormat: "{Movie Title} ({Release Year})"
+  radarr4k:
+    base_url: http://radarr4k:7878
+    api_key: !secret RADARR4K_API_KEY
+    custom_formats:
+      - *resolution_cfs
+      # bad-release rules
+      - trash_ids: [ed38b889b31be83fda192888e2286d83] # BR-DISK
+        assign_scores_to: [{name: Ultra-HD, score: -10000}]
+      - trash_ids: [90a6f9a284dff5103f6346090e6280c8] # LQ
+        assign_scores_to: [{name: Ultra-HD, score: -10000}]
+      - trash_ids: [e204b80c87be9497a8a6eaff48f72905] # LQ (Release Title)
+        assign_scores_to: [{name: Ultra-HD, score: -10000}]
+      - trash_ids: [b8cd450cbfa689c0259a01d9e29ba3d6] # 3D
+        assign_scores_to: [{name: Ultra-HD, score: -10000}]
+      - trash_ids: [0a3f082873eb454bde444150b70253cc] # Extras
+        assign_scores_to: [{name: Ultra-HD, score: -10000}]
+      - trash_ids: [bfd8eb01832d646a0a89c4deb46f8564] # Upscaled
+        assign_scores_to: [{name: Ultra-HD, score: -10000}]
+      - trash_ids: [c465ccc73923871b3eb1802042331306] # Line/Mic Dubbed
+        assign_scores_to: [{name: Ultra-HD, score: -10000}]
+      - trash_ids: [b6832f586342ef70d9c128d40c07b872] # Bad Dual Groups
+        assign_scores_to: [{name: Ultra-HD, score: -10000}]
+      - trash_ids: [d6e9318c875905d6cfb5bee961afcea9] # Language: Not Original (profile language is Original)
+        assign_scores_to: [{name: Ultra-HD, score: -10000}]
+    media_naming_api: *radarr_naming

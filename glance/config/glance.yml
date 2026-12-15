@@ -1,0 +1,530 @@
+server:
+  assets-path: /app/assets
+# Colours are set explicitly in custom.css, because Glance derives every text
+# colour from the background and that derivation cannot reach the palette this
+# uses (see the header comment in assets/custom.css). What is left here still
+# matters for two reasons: `light:` is what puts data-scheme on <html>, which
+# is the hook the stylesheet keys off; and --bgh/--bgs/--bgl feed the few
+# inline hsl() calls Glance emits, so they are kept equal to the real page
+# colour -- 60 13 95 is #f5f5f2, 223 14 10 is #16181d.
+theme:
+  light: true
+  background-color: 60 13 95
+  primary-color: 175 77 26
+  positive-color: 163 88 20
+  negative-color: 345 83 41
+  custom-css-file: /assets/custom.css
+  presets:
+    paper:
+      light: true
+      background-color: 60 13 95
+      primary-color: 175 77 26
+      positive-color: 163 88 20
+      negative-color: 345 83 41
+    ink:
+      background-color: 223 14 10
+      primary-color: 172 66 50
+      positive-color: 156 72 67
+      negative-color: 351 95 71
+pages:
+# Home: the landing page. Clock/weather/calendar on the left, the status
+# ribbon and search across the middle, the links people actually open on the
+# right. Homelab news and reddit sit here (tabbed) rather than on System.
+- name: Home
+  columns:
+  - size: small
+    widgets:
+    - type: clock
+      hour-format: 24h
+      timezones:
+      - timezone: Etc/UTC
+        label: Local
+    - type: weather
+      # Swap in your own city.
+      location: Amsterdam, Netherlands
+      units: metric
+      hour-format: 24h
+    - type: calendar
+      first-day-of-week: monday
+  - size: full
+    widgets:
+    - type: custom-api
+      title: ''
+      cache: 20s
+      url: http://gpu-exporter:8000/health.json
+      template: "{{ if not (.JSON.Bool \"ok\") }}\n<div class=\"signal-ribbon signal-ribbon--unknown\">\n  <div class=\"signal-ribbon__state\"\
+        >Status unavailable</div>\n  <div class=\"signal-ribbon__meta\">{{ .JSON.String \"error\" }}</div>\n</div>\n{{ else\
+        \ if gt (.JSON.Int \"down\") 0 }}\n<div class=\"signal-ribbon signal-ribbon--down\">\n  <div class=\"signal-ribbon__state\"\
+        >{{ .JSON.String \"down_first\" }} down</div>\n  <div class=\"signal-ribbon__meta\">\n    <b>{{ .JSON.Int \"up\" }}/{{\
+        \ .JSON.Int \"total\" }}</b> up\n    &nbsp;·&nbsp; {{ .JSON.Int \"down\" }} failing\n    &nbsp;·&nbsp; <b>{{ printf\
+        \ \"%.2f\" (.JSON.Float \"uptime_24h\") }}%</b> / 24h\n  </div>\n</div>\n{{ else }}\n<div class=\"signal-ribbon\"\
+        >\n  <div class=\"signal-ribbon__state\">All systems nominal</div>\n  <div class=\"signal-ribbon__meta\">\n    <b>{{\
+        \ .JSON.Int \"up\" }}/{{ .JSON.Int \"total\" }}</b> up\n    &nbsp;·&nbsp; <b>{{ printf \"%.2f\" (.JSON.Float \"uptime_24h\"\
+        ) }}%</b> / 24h\n  </div>\n</div>\n{{ end }}"
+    - type: search
+      bangs:
+      - title: Google
+        shortcut: '!g'
+        url: https://www.google.com/search?q={QUERY}
+      - title: GitHub
+        shortcut: '!gh'
+        url: https://github.com/search?q={QUERY}
+      - title: Reddit
+        shortcut: '!r'
+        url: https://www.reddit.com/search?q={QUERY}
+      - title: YouTube
+        shortcut: '!yt'
+        url: https://www.youtube.com/results?search_query={QUERY}
+    - type: videos
+      channels:
+      # Swap in your own channel IDs.
+      - UCXuqSBlHAE6Xw-yeJA0Tunw   # Linus Tech Tips
+      - UCsBjURrPoezykLs9EqgamOA   # Fireship
+      - UCOk-gHyjcWZNj3Br4oxwh0A   # Techno Tim
+    - type: group
+      widgets:
+      - type: rss
+        title: Reading
+        limit: 10
+        collapse-after: 3
+        cache: 12h
+        # Swap in your own reading list.
+        feeds:
+        - url: https://github.blog/feed/
+          title: GitHub Blog
+      - type: rss
+        title: Homelab News
+        limit: 15
+        collapse-after: 5
+        cache: 6h
+        feeds:
+        - url: https://selfh.st/rss/
+          title: selfh.st
+        - url: https://www.linuxserver.io/blog.rss
+          title: LinuxServer.io
+        - url: https://www.servethehome.com/feed/
+          title: ServeTheHome
+        - url: https://blog.cloudflare.com/rss/
+          title: Cloudflare Blog
+        - url: https://github.blog/feed/
+          title: GitHub Blog
+    - type: group
+      widgets:
+      - type: reddit
+        subreddit: selfhosted
+        show-thumbnails: true
+      - type: reddit
+        subreddit: homelab
+        show-thumbnails: true
+      - type: reddit
+        subreddit: technology
+        show-thumbnails: true
+      - type: reddit
+        subreddit: docker
+        show-thumbnails: true
+      - type: reddit
+        subreddit: linux
+        show-thumbnails: true
+      - type: reddit
+        subreddit: networking
+        show-thumbnails: true
+  - size: small
+    widgets:
+    - type: bookmarks
+      groups:
+      - title: Everyday
+        links:
+        - title: Jellyfin
+          url: https://jellyfin.example.com
+        - title: Seerr
+          url: https://seerr.example.com
+        - title: Tunarr
+          url: https://tunarr.example.com/web
+        - title: Immich
+          url: https://immich.example.com
+        - title: Audiobookshelf
+          url: https://audiobookshelf.example.com
+      - title: Admin
+        links:
+        - title: Vaultwarden
+          url: https://vaultwarden.example.com
+        - title: Git
+          url: https://git.example.com
+        - title: Calagopus
+          url: https://panel.example.com
+        - title: Kuma
+          url: https://kuma.example.com
+        - title: Portainer
+          url: https://portainer.example.com
+        - title: NPM
+          url: https://npm.example.com
+    - type: markets
+      # Swap in your own watchlist.
+      markets:
+      - symbol: SPY
+        name: S&P 500
+      - symbol: QQQ
+        name: Nasdaq 100
+      - symbol: BTC-USD
+        name: Bitcoin
+    - type: twitch-channels
+      # Swap in your own channels.
+      channels:
+      - christitustech
+      - networkchuck
+      - theprimeagen
+- name: Media
+  columns:
+  - size: small
+    widgets:
+    - type: monitor
+      title: Watch & Request
+      style: grid
+      sites:
+      # jellyfin.example.com answers with a relative redirect to /web; the health
+      # endpoint is a plain 200 and does not depend on the proxy.
+      - title: Jellyfin
+        url: https://jellyfin.example.com
+        check-url: http://jellyfin:8096/health
+        icon: di:jellyfin
+      - title: Seerr
+        url: https://seerr.example.com
+        icon: di:seerr
+      - title: Wizarr
+        url: https://wizarr.example.com
+        check-url: http://wizarr:5690/health
+        icon: di:wizarr
+      - title: Jellystat
+        url: https://jellystat.example.com
+        check-url: http://jellystat:3000/auth/isConfigured
+        icon: di:jellystat
+    - type: monitor
+      title: Live TV
+      style: grid
+      sites:
+      - title: Tunarr
+        url: https://tunarr.example.com/web
+        check-url: http://tunarr:8000/api/version
+        icon: di:tunarr
+      - title: Dispatcharr
+        url: https://dispatcharr.example.com
+        check-url: http://pia-us:9191/api/core/version/
+        icon: di:dispatcharr
+    # Everyday apps that sit outside the download pipeline.
+    - type: monitor
+      title: Photos & Books
+      style: grid
+      sites:
+      - title: Immich
+        url: https://immich.example.com
+        check-url: http://immich-server:2283/api/server/ping
+        icon: di:immich
+      - title: Audiobookshelf
+        url: https://audiobookshelf.example.com
+        check-url: http://audiobookshelf:80/healthcheck
+        icon: di:audiobookshelf
+      - title: AudioBookRequest
+        url: https://audiobookrequest.example.com
+        check-url: http://audiobookrequest:8000/api/health
+        icon: sh:audiobookrequest
+  - size: full
+    widgets:
+    - type: custom-api
+      title: ''
+      cache: 20s
+      url: http://gpu-exporter:8000/health.json
+      template: "{{ if not (.JSON.Bool \"ok\") }}\n<div class=\"signal-ribbon signal-ribbon--unknown\">\n  <div class=\"signal-ribbon__state\"\
+        >Status unavailable</div>\n  <div class=\"signal-ribbon__meta\">{{ .JSON.String \"error\" }}</div>\n</div>\n{{ else\
+        \ if gt (.JSON.Int \"down\") 0 }}\n<div class=\"signal-ribbon signal-ribbon--down\">\n  <div class=\"signal-ribbon__state\"\
+        >{{ .JSON.String \"down_first\" }} down</div>\n  <div class=\"signal-ribbon__meta\">\n    <b>{{ .JSON.Int \"up\" }}/{{\
+        \ .JSON.Int \"total\" }}</b> up\n    &nbsp;·&nbsp; {{ .JSON.Int \"down\" }} failing\n    &nbsp;·&nbsp; <b>{{ printf\
+        \ \"%.2f\" (.JSON.Float \"uptime_24h\") }}%</b> / 24h\n  </div>\n</div>\n{{ else }}\n<div class=\"signal-ribbon\"\
+        >\n  <div class=\"signal-ribbon__state\">All systems nominal</div>\n  <div class=\"signal-ribbon__meta\">\n    <b>{{\
+        \ .JSON.Int \"up\" }}/{{ .JSON.Int \"total\" }}</b> up\n    &nbsp;·&nbsp; <b>{{ printf \"%.2f\" (.JSON.Float \"uptime_24h\"\
+        ) }}%</b> / 24h\n  </div>\n</div>\n{{ end }}"
+    - type: monitor
+      title: Library
+      style: grid
+      sites:
+      - title: Sonarr
+        url: https://sonarr.example.com
+        icon: di:sonarr
+      - title: Sonarr 4K
+        url: https://sonarr4k.example.com
+        icon: di:sonarr
+      - title: Radarr
+        url: https://radarr.example.com
+        icon: di:radarr
+      - title: Radarr 4K
+        url: https://radarr4k.example.com
+        icon: di:radarr
+    - type: monitor
+      title: Downloads
+      style: grid
+      sites:
+      - title: qBittorrent
+        url: https://qbit.example.com
+        icon: di:qbittorrent
+      - title: Flood
+        url: https://flood.example.com
+        icon: di:flood
+      - title: SABnzbd
+        url: https://sabnzbd.example.com
+        icon: di:sabnzbd
+      - title: Cleanuparr
+        url: https://cleanuparr.example.com
+        check-url: http://cleanuparr:11011/health
+        icon: di:cleanuparr.png
+      - title: Pinchflat
+        url: https://pinchflat.example.com
+        check-url: http://pinchflat:8945/healthcheck
+        icon: di:pinchflat.png
+    - type: monitor
+      title: Subtitles
+      style: grid
+      sites:
+      - title: Bazarr
+        url: https://bazarr.example.com
+        icon: di:bazarr
+      - title: Bazarr 4K
+        url: https://bazarr4k.example.com
+        icon: di:bazarr
+      - title: Whisper
+        url: https://whisper.example.com/docs
+        check-url: http://whisper:9000/status
+        icon: mdi:subtitles-outline
+  - size: small
+    widgets:
+    - type: monitor
+      title: Indexers & Search
+      style: grid
+      sites:
+      - title: Prowlarr
+        url: https://prowlarr.example.com
+        icon: di:prowlarr
+      - title: Bitmagnet
+        url: https://bitmagnet.example.com
+        icon: di:bitmagnet
+      - title: Houndarr
+        url: https://houndarr.example.com
+        check-url: http://houndarr:8877/api/health
+        icon: di:houndarr.png
+      - title: Jackett
+        url: https://jackett.example.com
+        check-url: http://jackett:9117/health
+        icon: di:jackett
+      - title: FlareSolverr
+        url: https://flaresolverr.example.com
+        icon: di:cloudflare
+      - title: Byparr
+        url: https://byparr.example.com
+        icon: di:cloudflare
+    - type: monitor
+      title: Maintenance
+      style: grid
+      sites:
+      - title: Tdarr
+        url: https://tdarr.example.com
+        icon: di:tdarr
+      - title: Checkrr
+        url: https://checkrr.example.com
+        icon: mdi:file-check-outline
+# System: host, network and container health on one page. Host and network on the left,
+# management tools, containers and the single updates list in the middle, apps
+# and reference links on the right.
+- name: System
+  columns:
+  - size: small
+    widgets:
+    - type: server-stats
+      servers:
+      - type: local
+        name: docker-host
+    - type: custom-api
+      title: GPU · Intel Arc B580
+      cache: 15s
+      url: http://gpu-exporter:8000/gpu.json
+      template: "<div class=\"flex justify-between text-center\">\n  <div>\n    <div class=\"color-highlight size-h3\">{{\
+        \ if .JSON.Bool \"gpu_util_available\" }}{{ printf \"%.0f\" (.JSON.Float \"gpu_util_pct\") }}%{{ else }}n/a{{ end\
+        \ }}</div>\n    <div class=\"size-h6\">BUSY</div>\n  </div>\n  <div>\n    <div class=\"color-highlight size-h3\">{{\
+        \ printf \"%.0f\" (.JSON.Float \"temp_c\") }}°</div>\n    <div class=\"size-h6\">TEMP</div>\n  </div>\n  <div>\n \
+        \   <div class=\"color-highlight size-h3\">{{ printf \"%.1f\" (.JSON.Float \"mem_used_gb\") }}G</div>\n    <div class=\"\
+        size-h6\">VRAM</div>\n  </div>\n  <div>\n    <div class=\"color-highlight size-h3\">{{ printf \"%.0f\" (.JSON.Float\
+        \ \"clock_mhz\") }}</div>\n    <div class=\"size-h6\">MHZ</div>\n  </div>\n</div>\n<div class=\"size-h6 margin-top-10\"\
+        >\n  {{ if .JSON.Bool \"gpu_util_available\" }}decode {{ printf \"%.0f\" (.JSON.Float \"engines.video_decode\") }}%\
+        \ ·\n  render {{ printf \"%.0f\" (.JSON.Float \"engines.render\") }}% ·\n  {{ end }}fan {{ printf \"%.0f\" (.JSON.Float\
+        \ \"fan_rpm\") }}rpm\n</div>\n"
+    - type: monitor
+      title: Network
+      sites:
+      - title: Gateway
+        url: https://192.0.2.1
+        allow-insecure: true
+        alt-status-codes:
+        - 200
+        - 302
+        - 301
+        icon: di:openwrt
+      - title: PIA WireGuard
+        url: http://192.0.2.10:9100
+        icon: di:wireguard
+        allow-insecure: true
+        alt-status-codes:
+        - 200
+        - 401
+        - 302
+    - type: monitor
+      title: Monitoring & Logs
+      style: grid
+      sites:
+      - title: Uptime Kuma
+        url: https://kuma.example.com
+        icon: di:uptime-kuma
+        alt-status-codes:
+        - 302
+      - title: Dozzle
+        url: https://logs.example.com
+        icon: di:dozzle
+      - title: Beszel
+        url: https://beszel.example.com
+        icon: di:beszel
+      - title: ntfy
+        url: https://ntfy.example.com
+        check-url: http://ntfy:80/v1/health
+        icon: di:ntfy
+  - size: full
+    widgets:
+    - type: custom-api
+      title: ''
+      cache: 20s
+      url: http://gpu-exporter:8000/health.json
+      template: "{{ if not (.JSON.Bool \"ok\") }}\n<div class=\"signal-ribbon signal-ribbon--unknown\">\n  <div class=\"signal-ribbon__state\"\
+        >Status unavailable</div>\n  <div class=\"signal-ribbon__meta\">{{ .JSON.String \"error\" }}</div>\n</div>\n{{ else\
+        \ if gt (.JSON.Int \"down\") 0 }}\n<div class=\"signal-ribbon signal-ribbon--down\">\n  <div class=\"signal-ribbon__state\"\
+        >{{ .JSON.String \"down_first\" }} down</div>\n  <div class=\"signal-ribbon__meta\">\n    <b>{{ .JSON.Int \"up\" }}/{{\
+        \ .JSON.Int \"total\" }}</b> up\n    &nbsp;·&nbsp; {{ .JSON.Int \"down\" }} failing\n    &nbsp;·&nbsp; <b>{{ printf\
+        \ \"%.2f\" (.JSON.Float \"uptime_24h\") }}%</b> / 24h\n  </div>\n</div>\n{{ else }}\n<div class=\"signal-ribbon\"\
+        >\n  <div class=\"signal-ribbon__state\">All systems nominal</div>\n  <div class=\"signal-ribbon__meta\">\n    <b>{{\
+        \ .JSON.Int \"up\" }}/{{ .JSON.Int \"total\" }}</b> up\n    &nbsp;·&nbsp; <b>{{ printf \"%.2f\" (.JSON.Float \"uptime_24h\"\
+        ) }}%</b> / 24h\n  </div>\n</div>\n{{ end }}"
+    - type: monitor
+      title: Management
+      style: grid
+      sites:
+      - title: Portainer
+        url: https://portainer.example.com
+        icon: di:portainer
+      - title: Nginx Proxy Manager
+        url: https://npm.example.com
+        icon: di:nginx-proxy-manager
+      - title: Gitea
+        url: https://git.example.com
+        icon: di:gitea
+      # No calagopus icon in dashboard-icons yet; pterodactyl is the closest
+      # match, calagopus being a reimplementation of it.
+      - title: Calagopus
+        url: https://panel.example.com
+        icon: di:pterodactyl
+    - type: docker-containers
+      title: Containers
+      hide-by-default: false
+    - type: releases
+      title: Updates
+      cache: 1d
+      show-source-icon: true
+      token: ${GITHUB_TOKEN}
+      repositories:
+      - glanceapp/glance
+      - jc21/nginx-proxy-manager
+      - portainer/portainer
+      - henrygd/beszel
+      - louislam/uptime-kuma
+      - amir20/dozzle
+      - go-gitea/gitea
+      - calagopus/panel
+      - jellyfin/jellyfin
+      - advplyr/audiobookshelf
+      - markbeep/AudioBookRequest
+      - CyferShepard/Jellystat
+      - seerr-team/seerr
+      - Radarr/Radarr
+      - Sonarr/Sonarr
+      - av1155/houndarr
+      - Jackett/Jackett
+      - Cleanuparr/Cleanuparr
+      - raydak-labs/configarr
+      - kieraneglin/pinchflat
+      - Prowlarr/Prowlarr
+      - bitmagnet-io/bitmagnet
+      - damontecres/Wholphin
+      - chrisbenincasa/tunarr
+      - Dispatcharr/Dispatcharr
+      - wizarrrr/wizarr
+      - morpheus65535/bazarr
+      - HaveAGitGat/Tdarr
+      - aetaric/checkrr
+      - qbittorrent/qBittorrent
+      - jesec/flood
+      - sabnzbd/sabnzbd
+      - FlareSolverr/FlareSolverr
+      - ThePhaseless/Byparr
+      - Stirling-Tools/Stirling-PDF
+      - dani-garcia/vaultwarden
+      - CorentinTh/it-tools
+      - binwiederhier/ntfy
+      - immich-app/immich
+  - size: small
+    widgets:
+    - type: monitor
+      title: Apps
+      style: grid
+      sites:
+      - title: Vaultwarden
+        url: https://vaultwarden.example.com
+        icon: di:vaultwarden
+      - title: Stirling PDF
+        url: https://stirling.example.com
+        icon: di:stirling-pdf
+      - title: Tools
+        url: https://tools.example.com
+        icon: di:it-tools
+      - title: CouchDB (Obsidian)
+        url: https://couchdb.example.com
+        icon: di:couchdb
+        allow-insecure: true
+        alt-status-codes:
+        - 200
+        - 401
+      - title: Glance Dashboard
+        url: https://start.example.com
+        icon: di:glance
+    - type: bookmarks
+      groups:
+      - title: Homelab Docs
+        links:
+        - title: Jellyfin Docs
+          url: https://jellyfin.org/docs/
+        - title: Sonarr Wiki
+          url: https://wiki.servarr.com/sonarr
+        - title: Radarr Wiki
+          url: https://wiki.servarr.com/radarr
+        - title: Prowlarr Wiki
+          url: https://wiki.servarr.com/prowlarr
+        - title: Docker Docs
+          url: https://docs.docker.com/
+        - title: Nginx Proxy Mgr
+          url: https://nginxproxymanager.com/guide/
+      - title: Tools
+        links:
+        - title: DNS Checker
+          url: https://dnschecker.org/
+        - title: SSL Test
+          url: https://www.ssllabs.com/ssltest/
+        - title: Down Detector
+          url: https://downdetector.com/
+        - title: Speedtest
+          url: https://www.speedtest.net/
+        - title: IP Checker
+          url: https://whatismyipaddress.com/
+        - title: Shodan
+          url: https://www.shodan.io/
