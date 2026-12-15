@@ -60,7 +60,8 @@ the map.
 
 ## Services
 
-Ports are host ports. Anything without a port is either internal-only,
+Ports are host ports; those of the apps behind the login wall are bound to
+`127.0.0.1` (see [Single sign-on](#single-sign-on)). Anything without a port is either internal-only,
 reached through its `<name>.example.com` proxy host, or reachable through
 another container's network namespace. Services with no login of their own
 (tunarr, pinchflat, jackett, whisper, scrutiny) must stay LAN/VPN only or go
@@ -252,7 +253,7 @@ clients sit in the VPN namespace, where Docker names do not resolve through
 ## Networking
 
 - **`proxy`** (bridge): every web UI joins it; NPM routes hostnames to
-  container names, so host ports above are mostly a LAN/debugging convenience.
+  container names, so host ports above are mostly a debugging convenience.
 - **`jellyfin_lan`** (macvlan on `eth0`): gives Jellyfin a real LAN address
   (`192.0.2.41`, range `192.0.2.40/29`) so DLNA and client discovery work.
   Note macvlan means the *host* cannot reach that IP directly — test from
@@ -424,45 +425,69 @@ kept in a private repository; do not publish your `secrets/`.
 Authentik (`auth.example.com`) is the one place accounts live. It is used in
 two ways:
 
-- **Login wall for apps with no login of their own** (forward-auth). The
-  app's NPM proxy host carries a snippet in its Advanced tab that asks
-  Authentik before every request; no session means a redirect to the sign-in
-  page, and one sign-in covers every `*.example.com` app (the cookie is set
-  for the whole domain). Good candidates: scrutiny, tunarr, pinchflat,
-  whisper, jackett, dozzle, tdarr, bitmagnet, checkrr, it-tools. In
-  Authentik this is one proxy provider in "forward auth (domain level)" mode
-  on the embedded outpost, and one application; who may pass is decided by
-  that application's bindings.
-- **"Sign in with Authentik" for apps that speak OIDC** (Gitea, Immich,
-  Portainer, Audiobookshelf, Beszel, Jellyfin through its SSO plugin, ...).
-  Each gets its own OAuth2/OpenID provider and application in Authentik and
-  the client id/secret pasted into the app; the apps keep their local logins
-  as a fallback.
+- **Login wall at the proxy** (forward-auth) for apps with no login of their
+  own and for the download pipeline. The app's NPM proxy host carries a
+  snippet in its Advanced tab that asks Authentik before every request; no
+  session means a redirect to the sign-in page, and one sign-in covers every
+  `*.example.com` app (the cookie is set for the whole domain). Good
+  candidates: scrutiny, tunarr, pinchflat, whisper, jackett, dozzle, tdarr,
+  bitmagnet, checkrr, it-tools, and the arr and download apps (sonarr,
+  radarr, prowlarr, bazarr, qbittorrent, flood, sabnzbd), which keep their
+  own login behind the wall. In Authentik this is one proxy provider in
+  "forward auth (domain level)" mode on the embedded outpost, and one
+  application; who may pass is decided by that application's bindings.
+- **"Sign in with Authentik"** (OIDC) inside apps that support it, for
+  example Gitea, Immich, Audiobookshelf, Portainer and Beszel. Each gets its
+  own OAuth2/OpenID provider and application in Authentik and the client
+  id/secret pasted into the app. Local logins keep working, and an existing
+  account is linked the first time its user signs in this way (Gitea asks
+  for the local password once, Immich matches by email, Audiobookshelf by
+  username). Redirect URIs to allow on each provider, relative to the app's
+  own address unless a scheme is shown:
 
-Two helpers drive Nginx Proxy Manager from the host. Both read `NPM_DOMAIN`
+  | App | Redirect URIs |
+  |---|---|
+  | Gitea | `/user/oauth2/<name>/callback` (`<name>` = the authentication source's name in Gitea) |
+  | Immich | `/auth/login`, `/user-settings`, `app.immich:///oauth-callback` (mobile app) |
+  | Audiobookshelf | `/auth/openid/callback`, `/auth/openid/mobile-redirect` |
+  | Portainer | `/` |
+  | Beszel | `/api/oauth2-redirect` |
+
+  Jellyfin is the odd one out: its SSO plugin can lag behind Jellyfin
+  releases. If it has no build for your version, the LDAP plugin with an
+  Authentik LDAP outpost is the alternative.
+
+Three helpers drive Nginx Proxy Manager from the host. All read `NPM_DOMAIN`
 (default `example.com`); `npm-add-host.sh` also **requires `NPM_CERT_ID`**,
 the numeric id of your wildcard certificate in NPM, which differs on every
 install (look it up under SSL Certificates in the NPM UI).
 
 ```sh
 export NPM_DOMAIN=example.com NPM_CERT_ID=<id of your wildcard certificate>
-host/npm/npm-add-host.sh <subdomain> <container> <port>   # new proxy host
-host/npm/npm-sso.sh on  <subdomain>...                    # put behind the wall
-host/npm/npm-sso.sh off <subdomain>...                    # take out again
+host/npm/npm-add-host.sh <subdomain> <container> <port>     # new proxy host
+host/npm/npm-sso.sh on|off <subdomain>...                   # login wall on/off
+host/npm/npm-set-forward.sh <subdomain>=<container>:<port>  # change upstream
 ```
 
 They mint a short-lived token inside the NPM container, so no credentials
 are stored anywhere. `npm-sso.sh` refuses to touch a host that already has
 other Advanced config.
 
-What forward-auth does not cover: container-to-container traffic (Jellyfin
-reads `http://tunarr:8000`, Bazarr `http://whisper:9000`; unaffected by
-design) and any host port an app still publishes (`http://<host>:8080`
-reaches Dozzle without a login). Remove those `ports:` entries for the wall
-to be complete on the LAN.
+So that the wall cannot be walked around, the walled apps do not publish a
+port on the LAN: their ports are bound to `127.0.0.1` in the compose files
+(host scripts and cron jobs still reach them there) and their proxy hosts
+point at the containers, not at the host's address. `http://<host>:<port>`
+does not answer for them from another machine; use the `example.com`
+address. Container-to-container traffic (Jellyfin to `http://tunarr:8000`,
+the arr apps to `pia-wireguard:8081`) never passes the proxy and is
+unaffected. Third-party clients that talk to a walled app's API through its
+proxy host stop working behind the wall; they need a separate, unwalled
+host reachable only over your VPN. If you do not use the wall for an app,
+drop the `127.0.0.1:` prefix from its `ports:` entry to get the LAN port
+back.
 
-If Authentik is down, the hosts behind forward-auth answer 500 until it is
-back (`host/npm/npm-sso.sh off <subdomain>` opens one up in an emergency).
+If Authentik is down, the walled hosts answer 500 until it is back
+(`host/npm/npm-sso.sh off <subdomain>` opens one up in an emergency).
 Its database is in both backups (`authentik-db` dumps).
 
 ## Custom images

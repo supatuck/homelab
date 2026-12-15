@@ -366,7 +366,8 @@ pages:
         - 301
         icon: di:openwrt
       - title: PIA WireGuard
-        url: http://192.0.2.10:9100
+        url: https://qbit.example.com
+        check-url: http://pia-wireguard:8081
         icon: di:wireguard
         allow-insecure: true
         alt-status-codes:
@@ -416,13 +417,21 @@ pages:
         icon: di:portainer
       - title: Authentik
         url: https://auth.example.com
+        check-url: http://authentik-server:9000/-/health/ready/
         icon: di:authentik
       - title: Backrest
         url: https://backrest.example.com
+        check-url: http://backrest:9898/
         icon: di:backrest
       - title: Scrutiny
         url: https://scrutiny.example.com
+        check-url: http://scrutiny:8080/api/health
         icon: di:scrutiny
+      # Renovate's pull requests; put your own owner/repo in the path.
+      - title: Update requests
+        url: https://git.example.com/<owner>/homelab/pulls
+        check-url: http://gitea:3000/api/healthz
+        icon: di:renovate
       - title: Nginx Proxy Manager
         url: https://npm.example.com
         icon: di:nginx-proxy-manager

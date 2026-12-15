@@ -209,7 +209,7 @@ services:
     container_name: dozzle
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       - TZ=${TZ}
       # Reads logs through socket-proxy-ro instead of the raw socket.

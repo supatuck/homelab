@@ -87,7 +87,7 @@ services:
     container_name: it-tools
     restart: unless-stopped
     ports:
-      - "8900:80"
+      - "127.0.0.1:8900:80"
     environment:
       - TZ=${TZ}
     networks:

@@ -17,14 +17,14 @@ services:
       - 1.1.1.1
       - 1.0.0.1
     ports:
-      - "9100:8081"        # qbittorrent web UI (moved off 8080 to free it for sabnzbd)
+      - "127.0.0.1:9100:8081"        # qbittorrent web UI (moved off 8080 to free it for sabnzbd)
       - "6881:6881"        # qbittorrent torrent port (tcp)
       - "6881:6881/udp"    # qbittorrent torrent port (udp)
-      - "9101:3000"        # flood web UI
-      - "3333:3333"        # bitmagnet web UI + torznab
+      - "127.0.0.1:9101:3000"        # flood web UI
+      - "127.0.0.1:3333:3333"        # bitmagnet web UI + torznab
       - "3334:3334"        # bitmagnet DHT (tcp)
       - "3334:3334/udp"    # bitmagnet DHT (udp)
-      - "9700:8085"        # sabnzbd web UI (sabnzbd.ini sets port = 8085)
+      - "127.0.0.1:9700:8085"        # sabnzbd web UI (sabnzbd.ini sets port = 8085)
     environment:
       - TZ=${TZ}
       - USER=${PIA_USERNAME}
@@ -122,7 +122,8 @@ services:
   # collide with sabnzbd inside the shared VPN namespace (sabnzbd defaults
   # to 8080 on first boot, then runs on 8085 once sabnzbd.ini is set --
   # see the first-boot checklist in the README).
-  # External access unchanged: http://192.0.2.10:9100
+  # From the host: http://127.0.0.1:9100; everyone else:
+  # https://qbit.example.com
   qbittorrent:
     image: lscr.io/linuxserver/qbittorrent:latest
     container_name: qbittorrent
@@ -185,7 +186,8 @@ services:
   # SABnzbd listens on 8085 (set in /config/sabnzbd.ini), qbittorrent on 8081,
   # so they do not collide in the shared namespace.
   # SABnzbd has NO ports:/networks: of its own -- its UI is published on
-  # pia-wireguard ("9700:8085"). Reach it at http://192.0.2.10:9700
+  # pia-wireguard ("9700:8085"). From the host: http://127.0.0.1:9700;
+  # everyone else: https://sabnzbd.example.com
   #
   # SABnzbd just downloads files (verify/repair/unpack) -- no crawler, no
   # Postgres, only a tiny SQLite history. Nothing to tune.
