@@ -1,0 +1,21 @@
+# Copy to scrutiny.yaml (chmod 600; it holds a token). Everything except the
+# notify URL is the omnibus image's default layout.
+version: 1
+web:
+  listen:
+    port: 8080
+    host: 0.0.0.0
+  database:
+    location: /opt/scrutiny/config/scrutiny.db
+  src:
+    frontend:
+      path: /opt/scrutiny/web
+  influxdb:
+    host: 0.0.0.0
+    port: 8086
+    retention_policy: true
+notify:
+  urls:
+    # Shoutrrr ntfy URL, straight to the ntfy container on the proxy network:
+    # empty user, an ntfy access token as the password, then your topic.
+    - "ntfy://:tk_replace-with-your-ntfy-token@ntfy:80/replace-with-your-topic?scheme=http&title=Scrutiny"

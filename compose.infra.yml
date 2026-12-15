@@ -31,8 +31,65 @@ services:
       - AUTOHEAL_CONTAINER_LABEL=autoheal
       - AUTOHEAL_INTERVAL=15
       - AUTOHEAL_START_PERIOD=120
+      # Talks to Docker through socket-proxy-ctl (list + restart only).
+      - DOCKER_SOCK=tcp://socket-proxy-ctl:2375
+    networks:
+      - docker-ctl
+    depends_on:
+      - socket-proxy-ctl
+
+  # ============================================
+  # Docker socket proxies
+  # The Docker socket is root on the host. Instead of mounting it into every
+  # tool, these two hand out a filtered API on closed networks:
+  #   socket-proxy-ro   read-only (containers, logs, events, info): Dozzle,
+  #                     Glance's container list
+  #   socket-proxy-ctl  the same plus start, restart, stop and kill of
+  #                     containers (the image ties the last three together):
+  #                     autoheal and the Configarr scheduler
+  # Still on the raw socket, on purpose: Portainer and Wings (they manage
+  # containers, so they need all of it) and beszel-agent (host network, so it
+  # cannot reach these networks; its mount is read-only).
+  # ============================================
+  socket-proxy-ro:
+    image: lscr.io/linuxserver/socket-proxy:latest
+    container_name: socket-proxy-ro
+    restart: unless-stopped
+    environment:
+      - CONTAINERS=1
+      - EVENTS=1
+      - INFO=1
+      - VERSION=1
+      - PING=1
+      - POST=0
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    read_only: true
+    tmpfs:
+      - /run
+    networks:
+      - docker-ro
+
+  socket-proxy-ctl:
+    image: lscr.io/linuxserver/socket-proxy:latest
+    container_name: socket-proxy-ctl
+    restart: unless-stopped
+    environment:
+      - CONTAINERS=1
+      - EVENTS=1
+      - INFO=1
+      - VERSION=1
+      - PING=1
+      - POST=0
+      - ALLOW_START=1
+      - ALLOW_RESTARTS=1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    read_only: true
+    tmpfs:
+      - /run
+    networks:
+      - docker-ctl
 
   # ============================================
   # System Monitoring (Beszel)
@@ -138,8 +195,6 @@ services:
       - "3001:3001"
     volumes:
       - ./uptime-kuma/data:/app/data
-      # lets it monitor container health directly, not just HTTP endpoints
-      - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
       - TZ=${TZ}
     networks:
@@ -155,16 +210,19 @@ services:
     restart: unless-stopped
     ports:
       - "8080:8080"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
       - TZ=${TZ}
+      # Reads logs through socket-proxy-ro instead of the raw socket.
+      - DOCKER_HOST=tcp://socket-proxy-ro:2375
       - DOZZLE_NO_ANALYTICS=true
       # v11 ships a first-run wizard; this container keeps no /data, so every
       # recreate would look like a fresh install and auto-open it.
       - DOZZLE_DISABLE_SETUP_WIZARD=true
     networks:
       - proxy
+      - docker-ro
+    depends_on:
+      - socket-proxy-ro
 
   # ============================================
   # Docker Management
@@ -183,3 +241,164 @@ services:
       - TZ=${TZ}
     networks:
       - proxy
+
+  # ============================================
+  # Disk health (SMART)
+  # Scrutiny reads SMART data from the drives listed under devices: every
+  # night, keeps the history and alerts through ntfy when a drive starts
+  # failing. Omnibus image = web UI + collector + its own InfluxDB.
+  # scrutiny.example.com, no login of its own (keep it LAN/VPN only or behind
+  # single sign-on). ./scrutiny/config/scrutiny.yaml (mode 600, untracked;
+  # copy scrutiny.yaml.example) holds the ntfy address with its token. NVMe
+  # needs SYS_ADMIN on top of SYS_RAWIO for smartctl.
+  # ============================================
+  scrutiny:
+    image: ghcr.io/analogj/scrutiny:master-omnibus
+    container_name: scrutiny
+    restart: unless-stopped
+    cap_add:
+      - SYS_RAWIO
+      - SYS_ADMIN
+    # Adjust to your drives (lsblk); SATA disks are /dev/sdX.
+    devices:
+      - /dev/nvme0
+      - /dev/nvme1
+    volumes:
+      - /run/udev:/run/udev:ro
+      - ./scrutiny/config:/opt/scrutiny/config
+      - ./scrutiny/influxdb:/opt/scrutiny/influxdb
+    environment:
+      - TZ=${TZ}
+    networks:
+      - proxy
+
+  # ============================================
+  # Versioned backups (restic, with Backrest as the web UI and scheduler)
+  # Runs next to the weekly backup.sh mirror, not instead of it: every night
+  # it snapshots the homelab tree (same excludes as the mirror) plus the
+  # fresh dumps that backup/nightly-dumps.sh writes to ./backup/nightly-dumps,
+  # into a restic repository on the NAS (/mnt/media/backups/restic, which the
+  # NAS syncs offsite with the rest of that folder). Snapshots are dated and
+  # deduplicated, so a file that was deleted or corrupted yesterday is still
+  # in last week's snapshot. Plans, retention and the repository password
+  # live in ./backrest/config/config.json (untracked, created in its web UI).
+  # WITHOUT THAT PASSWORD THE REPOSITORY CANNOT BE READ: keep a copy in the
+  # password manager. backrest.example.com, own login. The tree is mounted
+  # read-only; restores go to ./backrest/restore.
+  # ============================================
+  backrest:
+    image: garethgeorge/backrest:latest
+    container_name: backrest
+    hostname: homelab
+    restart: unless-stopped
+    volumes:
+      - ./backrest/data:/data
+      - ./backrest/config:/config
+      - ./backrest/cache:/cache
+      - ./backrest/restore:/restore
+      - .:/userdata/homelab:ro
+      - /mnt/media/backups/restic:/repos/restic
+    environment:
+      - TZ=${TZ}
+      - BACKREST_DATA=/data
+      - BACKREST_CONFIG=/config/config.json
+      - XDG_CACHE_HOME=/cache
+      - TMPDIR=/cache/tmp
+    networks:
+      - proxy
+
+  # ============================================
+  # Single sign-on (Authentik)
+  # One identity provider for the whole stack at auth.example.com:
+  #   - apps that speak OIDC/OAuth (Gitea, Immich, Portainer, ...) get a
+  #     "Sign in with Authentik" button, one provider + application each;
+  #   - apps with no login of their own are put behind it by the proxy:
+  #     their NPM host carries the forward-auth snippet (see README, "Single
+  #     sign-on"), which asks authentik-server:9000 before every request.
+  # The embedded outpost inside the server does the forward-auth work, so the
+  # worker does NOT get the Docker socket (upstream's compose mounts it only
+  # to start extra outpost containers). Three containers: server, worker and
+  # their own Postgres (no Redis since 2025.10). Secrets in
+  # ./authentik/secrets.env (mode 600, untracked; copy secrets.env.example).
+  # Pinned: releases migrate the database, so take a backup and bump both
+  # tags together. No host port: reached through NPM.
+  # If Authentik is down, the apps behind forward-auth answer 500 until it is
+  # back; apps with their own login keep their local accounts.
+  # ============================================
+  authentik-db:
+    image: docker.io/library/postgres:16-alpine
+    container_name: authentik-db
+    restart: unless-stopped
+    env_file:
+      - ./authentik/secrets.env
+    environment:
+      - POSTGRES_DB=authentik
+      - POSTGRES_USER=authentik
+      - TZ=${TZ}
+    volumes:
+      - ./authentik/db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d authentik -U authentik"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - proxy
+
+  authentik-server:
+    image: ghcr.io/goauthentik/server:2026.11.0
+    container_name: authentik-server
+    restart: unless-stopped
+    command: server
+    env_file:
+      - ./authentik/secrets.env
+    environment:
+      - AUTHENTIK_POSTGRESQL__HOST=authentik-db
+      - AUTHENTIK_POSTGRESQL__NAME=authentik
+      - AUTHENTIK_POSTGRESQL__USER=authentik
+      # Required: the server refuses to start without the address it is
+      # reached at.
+      - AUTHENTIK_WEB__BASE_URL=https://auth.example.com
+      - AUTHENTIK_ERROR_REPORTING__ENABLED=false
+      - AUTHENTIK_DISABLE_UPDATE_CHECK=true
+      - AUTHENTIK_DISABLE_STARTUP_ANALYTICS=true
+      - TZ=${TZ}
+    shm_size: 512mb
+    volumes:
+      - ./authentik/data:/data
+      - ./authentik/templates:/templates
+    depends_on:
+      authentik-db:
+        condition: service_healthy
+    networks:
+      - proxy
+
+  authentik-worker:
+    image: ghcr.io/goauthentik/server:2026.11.0
+    container_name: authentik-worker
+    restart: unless-stopped
+    command: worker
+    env_file:
+      - ./authentik/secrets.env
+    environment:
+      - AUTHENTIK_POSTGRESQL__HOST=authentik-db
+      - AUTHENTIK_POSTGRESQL__NAME=authentik
+      - AUTHENTIK_POSTGRESQL__USER=authentik
+      # Required: the server refuses to start without the address it is
+      # reached at.
+      - AUTHENTIK_WEB__BASE_URL=https://auth.example.com
+      - AUTHENTIK_ERROR_REPORTING__ENABLED=false
+      - AUTHENTIK_DISABLE_UPDATE_CHECK=true
+      - AUTHENTIK_DISABLE_STARTUP_ANALYTICS=true
+      - TZ=${TZ}
+    shm_size: 512mb
+    volumes:
+      - ./authentik/data:/data
+      - ./authentik/templates:/templates
+    depends_on:
+      authentik-db:
+        condition: service_healthy
+    networks:
+      - proxy
+

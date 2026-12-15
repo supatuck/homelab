@@ -1,0 +1,61 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "enabledManagers": [
+    "docker-compose",
+    "dockerfile"
+  ],
+  "docker-compose": {
+    "fileMatch": [
+      "(^|/)docker-compose\\.ya?ml$",
+      "(^|/)compose\\.[^/]+\\.ya?ml$"
+    ]
+  },
+  "dependencyDashboard": true,
+  "prHourlyLimit": 0,
+  "prConcurrentLimit": 10,
+  "pinDigests": false,
+  "labels": [
+    "image-update"
+  ],
+  "packageRules": [
+    {
+      "description": "Floating tags move with docker compose pull; do not look them up.",
+      "matchCurrentValue": "/^(latest|alpine|master.*|dev|nightly|stable|release)$/",
+      "enabled": false
+    },
+    {
+      "description": "Database majors are moved by hand (dump first), never by a pull request.",
+      "matchPackageNames": [
+        "/postgres/",
+        "/pgautoupgrade/",
+        "/valkey/",
+        "/redis/",
+        "/couchdb/"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "These run one-way database migrations on upgrade: take a backup before merging.",
+      "matchPackageNames": [
+        "/jellyfin/",
+        "/tunarr/",
+        "/dispatcharr/",
+        "/immich/",
+        "/uptime-kuma/",
+        "/gitea/"
+      ],
+      "addLabels": [
+        "backup-first"
+      ]
+    }
+  ],
+  "registryAliases": {
+    "lscr.io": "ghcr.io"
+  }
+}

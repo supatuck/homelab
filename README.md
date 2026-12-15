@@ -5,15 +5,16 @@
 > domain), `192.0.2.x` addresses (RFC 5737 documentation range; substitute
 > your LAN, including the NAS address in `host/docker-wait-media`), the
 > `/opt/homelab` paths in `backup/` and `collections/`, every value in
-> `.env.example` (copy to `.env`, fill in, never commit) and the four
-> `*/secrets.env.example` files (copy each to `secrets.env`). Group IDs like
+> `.env.example` (copy to `.env`, fill in, never commit), the five
+> `*/secrets.env.example` files (copy each to `secrets.env`) and
+> `scrutiny/config/scrutiny.yaml.example`. Group IDs like
 > `992`/`44` (render/video) are distro-specific; check yours with
 > `getent group render video`.
 
 A Docker Compose stack of about 60 containers on a single Linux box, fronted
-by Nginx Proxy Manager, monitored by Uptime Kuma + Beszel + a Glance
-dashboard, alerting through a self-hosted ntfy, with media on a CIFS-mounted
-NAS and everything else on local NVMe.
+by Nginx Proxy Manager with Authentik single sign-on, monitored by Uptime
+Kuma + Beszel + a Glance dashboard, alerting through a self-hosted ntfy, with
+media on a CIFS-mounted NAS and everything else on local NVMe.
 
 This repo tracks only what is needed to rebuild the stack: the compose files,
 two locally-built images, the dashboard, a few small config files, the backup
@@ -25,16 +26,21 @@ directory is runtime state and is deliberately untracked (see
 
 ```
 docker-compose.yml       index only: name, include list, networks, one volume
-compose.infra.yml        proxy, monitoring, ops tooling
+compose.infra.yml        proxy, single sign-on, monitoring, backups, ops tooling
 compose.media.yml        jellyfin, live TV, the *arr stack, audiobooks
 compose.download.yml     the VPN tunnels and everything that lives inside them
 compose.apps.yml         gitea + CI runner, vaultwarden, calagopus, ntfy, immich
 .env                     secrets and per-host config (never committed)
 .env.example             committed template for the above
-*/secrets.env.example    templates for the four per-service secrets files
-backup/                  weekly dump + rsync mirror script and its cron unit
+*/secrets.env.example    templates for the five per-service secrets files
+.sops.yaml.example       SOPS rule template for encrypted copies of the secrets
+renovate.json            Renovate rules for the pinned images
+.gitea/workflows/        the weekly Renovate run on the Gitea Actions runner
+backup/                  weekly dump + rsync mirror, nightly dumps for restic
 collections/             jellyfin studio-coverage report script and cron unit
-host/                    docker-waits-for-the-NAS guard and the ntfy publish helper
+host/                    docker-waits-for-the-NAS guard, ntfy publish helper,
+                         secrets.sh (SOPS) and npm/ (proxy host + SSO helpers)
+scrutiny/config/         scrutiny.yaml.example (notify URL placeholder)
 configarr/config/        naming + custom-format sync definition for the *arr apps
 gitea-runner/            Actions runner config (labels, capacity, per-job limits)
 ntfy/server.yml          ntfy server config (no secrets in it)
@@ -57,7 +63,8 @@ the map.
 Ports are host ports. Anything without a port is either internal-only,
 reached through its `<name>.example.com` proxy host, or reachable through
 another container's network namespace. Services with no login of their own
-(tunarr, pinchflat, jackett, whisper) must stay LAN/VPN only.
+(tunarr, pinchflat, jackett, whisper, scrutiny) must stay LAN/VPN only or go
+behind [single sign-on](#single-sign-on).
 
 ### Infrastructure — `compose.infra.yml`
 
@@ -71,6 +78,10 @@ another container's network namespace. Services with no login of their own
 | dozzle | 8080 | live container logs |
 | portainer | 9000, 9443 | |
 | autoheal | — | restarts containers labelled `autoheal=true` when they go unhealthy |
+| socket-proxy-ro, socket-proxy-ctl | — | filtered Docker API on two closed networks, so tools do not mount the raw socket: `-ro` (list, logs, events) serves Dozzle and Glance; `-ctl` adds start/restart/stop for autoheal and the Configarr scheduler. Portainer, Wings and beszel-agent still use the socket directly |
+| authentik-server, authentik-worker, authentik-db | — | single sign-on at `auth.example.com`; see [Single sign-on](#single-sign-on). Pinned |
+| scrutiny | — | SMART health and history for the drives at `scrutiny.example.com` (no login of its own), failure alerts to ntfy |
+| backrest | — | restic snapshots with a web UI at `backrest.example.com` (own login); see [Storage](#storage) |
 
 ### Media — `compose.media.yml`
 
@@ -246,6 +257,11 @@ clients sit in the VPN namespace, where Docker names do not resolve through
   (`192.0.2.41`, range `192.0.2.40/29`) so DLNA and client discovery work.
   Note macvlan means the *host* cannot reach that IP directly — test from
   another machine.
+- **`docker-ro`** and **`docker-ctl`** (internal bridges, no route out):
+  carry nothing but the filtered Docker API of the two socket proxies. Only
+  the containers that need it are attached (Dozzle and Glance to `-ro`,
+  autoheal and the Configarr scheduler to `-ctl`) and they reach it as
+  `tcp://socket-proxy-ro:2375` / `tcp://socket-proxy-ctl:2375`.
 - **VPN namespaces**: `pia-wireguard` for the download clients and `pia-us`
   for Dispatcharr; see the sections above. Inside either, `resolv.conf`
   points at public DNS, so container names only resolve via `127.0.0.11`.
@@ -288,6 +304,21 @@ clients sit in the VPN namespace, where Docker names do not resolve through
   Install once with
   `sudo cp backup/homelab-backup.cron /etc/cron.d/homelab-backup`; logs in
   `/var/log/homelab-backup.log`. Restore procedure: `backup/RESTORE.md`.
+- **Versioned snapshots** run next to that mirror, not instead of it.
+  **Backrest** (a web UI and scheduler for restic) snapshots this tree every
+  night into a restic repository on the NAS (`/mnt/media/backups/restic`),
+  so a file deleted or corrupted yesterday is still in last week's snapshot.
+  Databases cannot be copied while they run, so `backup/nightly-dumps.sh`
+  first writes fresh, uncompressed dumps to `./backup/nightly-dumps` (restic
+  compresses and deduplicates them itself). It needs no root; put it in the
+  login user's crontab some time before the snapshot, for example:
+  `30 1 * * * /opt/homelab/backup/nightly-dumps.sh >>/opt/homelab/backup/nightly-dumps.log 2>&1`.
+  In Backrest's UI create the repository at `/repos/restic` and one plan
+  over `/userdata/homelab` with the same excludes as the `rsync` call in
+  `backup/backup.sh` (for example daily at 02:15, keep 7 daily / 4 weekly /
+  6 monthly, a weekly prune and a monthly check). **Without the repository
+  password the snapshots cannot be read**: keep a copy in your password
+  manager. Restores land in `./backrest/restore`.
 - **Game server files** are the one exception to the `./<service>/` rule: they
   live at `/var/lib/calagopus-wings/` outside this tree. See below for why —
   and note they are therefore *not* covered by `backup/backup.sh` yet.
@@ -344,16 +375,95 @@ committed by accident.
   `.env.example` and fill it in. Verify it is ignored:
   `git check-ignore -v .env`. Compose reads it only via `${VAR}`
   interpolation, so a variable no compose file names reaches no container.
-- Four services load a generated secrets file of their own with `env_file:`
-  — `dispatcharr/`, `jellystat/`, `audiobookrequest/` and
-  `immich/secrets.env` (mode 600, untracked). Each has a tracked
+- Five services load a generated secrets file of their own with `env_file:`
+  — `dispatcharr/`, `jellystat/`, `audiobookrequest/`, `immich/` and
+  `authentik/secrets.env` (mode 600, untracked). Each has a tracked
   `secrets.env.example` naming the variables.
 - App-level keys live with the app and stay untracked too:
-  `configarr/config/secrets.yml`, the `audiobooks-import.env` files, and
-  everything the web UIs store in their own databases.
+  `configarr/config/secrets.yml`, `scrutiny/config/scrutiny.yaml`, the
+  `audiobooks-import.env` files, and everything the web UIs store in their
+  own databases.
 - `docker compose config` output contains resolved plaintext secrets. If you
   must write it to disk, use `./.compose-check/` (gitignored, 700/600), never
   `/tmp`.
+
+### Encrypted copies (SOPS)
+
+Optional, and for your own private copy of this repo: `host/secrets.sh`
+keeps SOPS-encrypted copies of `.env`, the five `*/secrets.env` files and
+`configarr/config/secrets.yml` under `secrets/`, so the secrets are versioned
+and travel with the repo. The plaintext files stay where the stack and the
+host scripts read them (mode 600, untracked), so day to day nothing changes
+except one step after editing a secret. This template ships no `secrets/`
+and no key; set up your own:
+
+```sh
+# 1. install sops and age (distro packages or the upstream release binaries)
+# 2. generate YOUR key pair; the command prints the public key (age1...)
+mkdir -p ~/.config/sops/age
+age-keygen -o ~/.config/sops/age/keys.txt
+# 3. tell SOPS to use it for everything under secrets/
+cp .sops.yaml.example .sops.yaml     # then replace the age1... placeholder
+mkdir -p secrets
+# 4. first encryption, then commit .sops.yaml and secrets/
+host/secrets.sh encrypt
+```
+
+```sh
+host/secrets.sh status     # which plaintext files changed since the last encrypt
+host/secrets.sh encrypt    # after editing a secret: refresh secrets/, then commit
+host/secrets.sh decrypt    # new machine or restore: write the plaintext files
+```
+
+Keep a copy of `~/.config/sops/age/keys.txt` in your password manager:
+without it the encrypted copies cannot be read. Ciphertext is still best
+kept in a private repository; do not publish your `secrets/`.
+
+## Single sign-on
+
+Authentik (`auth.example.com`) is the one place accounts live. It is used in
+two ways:
+
+- **Login wall for apps with no login of their own** (forward-auth). The
+  app's NPM proxy host carries a snippet in its Advanced tab that asks
+  Authentik before every request; no session means a redirect to the sign-in
+  page, and one sign-in covers every `*.example.com` app (the cookie is set
+  for the whole domain). Good candidates: scrutiny, tunarr, pinchflat,
+  whisper, jackett, dozzle, tdarr, bitmagnet, checkrr, it-tools. In
+  Authentik this is one proxy provider in "forward auth (domain level)" mode
+  on the embedded outpost, and one application; who may pass is decided by
+  that application's bindings.
+- **"Sign in with Authentik" for apps that speak OIDC** (Gitea, Immich,
+  Portainer, Audiobookshelf, Beszel, Jellyfin through its SSO plugin, ...).
+  Each gets its own OAuth2/OpenID provider and application in Authentik and
+  the client id/secret pasted into the app; the apps keep their local logins
+  as a fallback.
+
+Two helpers drive Nginx Proxy Manager from the host. Both read `NPM_DOMAIN`
+(default `example.com`); `npm-add-host.sh` also **requires `NPM_CERT_ID`**,
+the numeric id of your wildcard certificate in NPM, which differs on every
+install (look it up under SSL Certificates in the NPM UI).
+
+```sh
+export NPM_DOMAIN=example.com NPM_CERT_ID=<id of your wildcard certificate>
+host/npm/npm-add-host.sh <subdomain> <container> <port>   # new proxy host
+host/npm/npm-sso.sh on  <subdomain>...                    # put behind the wall
+host/npm/npm-sso.sh off <subdomain>...                    # take out again
+```
+
+They mint a short-lived token inside the NPM container, so no credentials
+are stored anywhere. `npm-sso.sh` refuses to touch a host that already has
+other Advanced config.
+
+What forward-auth does not cover: container-to-container traffic (Jellyfin
+reads `http://tunarr:8000`, Bazarr `http://whisper:9000`; unaffected by
+design) and any host port an app still publishes (`http://<host>:8080`
+reaches Dozzle without a login). Remove those `ports:` entries for the wall
+to be complete on the LAN.
+
+If Authentik is down, the hosts behind forward-auth answer 500 until it is
+back (`host/npm/npm-sso.sh off <subdomain>` opens one up in an emergency).
+Its database is in both backups (`authentik-db` dumps).
 
 ## Custom images
 
@@ -378,8 +488,18 @@ A bare `docker compose up -d` gets most of the way; these need a hand:
 - **NIC**: set the macvlan `parent:` in `docker-compose.yml` to your real
   interface (`ip link` shows it; the file ships with `eth0`).
 - **Secrets files**: `cp <service>/secrets.env.example <service>/secrets.env`
-  for dispatcharr, jellystat, audiobookrequest and immich, fill them in and
-  `chmod 600` them; compose refuses to start without them.
+  for dispatcharr, jellystat, audiobookrequest, immich and authentik, fill
+  them in and `chmod 600` them; compose refuses to start without them.
+- **scrutiny**: `cp scrutiny/config/scrutiny.yaml.example
+  scrutiny/config/scrutiny.yaml`, put your ntfy token and topic in the
+  notify URL, `chmod 600` it, and set the `devices:` list in
+  `compose.infra.yml` to your drives.
+- **authentik**: the first start creates the `akadmin` account from the
+  bootstrap values in `authentik/secrets.env`. Add the `auth` proxy host
+  (forward to `authentik-server:9000`), sign in, then create the forward-auth
+  provider and application described under [Single sign-on](#single-sign-on).
+- **backrest**: create `/mnt/media/backups/restic` on the share, then set
+  the login, repository and plan in its web UI (see [Storage](#storage)).
 - **sabnzbd**: boots on internal port 8080 until you set `port = 8085` in
   `./sabnzbd/config/sabnzbd.ini` (created on first start) and restart it;
   only then does the published `9700:8085` mapping work.
@@ -425,7 +545,8 @@ docker compose build <service>       # rebuild a local image
   or that is young enough to break between releases carries an explicit tag
   — jellyfin, tunarr, dispatcharr, wizarr, jellystat (+ its postgres),
   audiobookshelf, audiobookrequest, jackett, houndarr, cleanuparr,
-  configarr, ofelia, whisper, gitea-runner, ntfy and the four immich images
+  configarr, ofelia, whisper, gitea-runner, ntfy, authentik (+ its postgres
+  major) and the four immich images
   (pinchflat by digest, because upstream stopped publishing version tags).
   `compose pull` leaves those alone; bump the tag yourself after a backup
   and a look at the release notes, one service at a time. Other deliberate
@@ -435,6 +556,18 @@ docker compose build <service>       # rebuild a local image
   version-locked to the Gitea minor: after a pull that lands a new minor,
   install the matching lutinglt/gitea-github-theme release, or move
   `gitea/data/gitea/templates` aside to fall back to the stock layout.
+- **Image updates for the pinned ones**: Renovate watches them.
+  `.gitea/workflows/renovate.yml` runs on the Gitea runner once a week (and
+  on demand from the Actions tab) and opens one pull request per newer image
+  in this repo, labelled `backup-first` for the apps with one-way database
+  migrations. Merging changes only the compose file; update the host by hand
+  afterwards (`git pull && docker compose pull <service> && docker compose
+  up -d <service>`). Rules are in `renovate.json`: floating tags are skipped
+  and database majors are never proposed. To set it up, put your Gitea URL
+  and `<owner>/homelab` in the workflow, create a bot account with write
+  access to the repo, and add two repo secrets: `RENOVATE_TOKEN` (the bot's
+  access token) and `RENOVATE_GITHUB_COM_TOKEN` (a read-only GitHub token so
+  release notes can be fetched).
 - **VPN namespaces**: a VPN container only needs recreating when *its* image
   changes; otherwise recreate the dependents alone and they rejoin the
   existing namespace with no VPN restart.
@@ -457,8 +590,9 @@ VPN, phones get alerts only while connected to it.
   0, so a down ntfy never breaks the calling job.
 - **Wire in**: Uptime Kuma (an ntfy notification provider, set as default
   and attached to every monitor), `backup/backup.sh` (any non-zero exit),
-  Cleanuparr and Dispatcharr (their own notification settings), and your own
-  cron jobs via `notify.sh`.
+  `backup/nightly-dumps.sh` (any failed dump), Scrutiny (the notify URL in
+  `scrutiny.yaml`), Cleanuparr and Dispatcharr (their own notification
+  settings), and your own cron jobs via `notify.sh`.
 - **Phone**: ntfy app → add server `https://ntfy.example.com` → sign in →
   subscribe to the topic.
 - **iPhone caveat**: with no `upstream-base-url`, iOS gets no instant push

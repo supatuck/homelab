@@ -14,7 +14,7 @@ NAS has lost, pull the same paths back from B2 first.
 **Always restore databases from `dumps/`, never from the live db files in
 the mirror** — those were mid-write when rsync read them.
 
-## Postgres (gitea, calagopus, jellystat, bitmagnet, dispatcharr, immich)
+## Postgres (gitea, calagopus, jellystat, authentik, bitmagnet, dispatcharr, immich)
 
 With the `<name>-db` container running and its app container stopped:
 
@@ -71,6 +71,16 @@ each one). The notable case is `npm/letsencrypt/live/npm-*/` — those are
 symlinks into `../../archive/npm-*/`, which the mirror does keep. After
 restoring, either recreate the symlinks against the highest-numbered files
 in `archive/` or just let NPM re-issue the certs.
+
+## Single files or an older state (restic)
+
+The nightly restic snapshots (Backrest, repository
+`/mnt/media/backups/restic`) hold dated copies of this tree and of
+`backup/nightly-dumps/` (uncompressed `pg/*.sql` and `sqlite/*` dumps, same
+restore commands as above without the `zstd -d`). Browse and restore from
+Backrest's web UI; restores land in `./backrest/restore`. The repository
+password is required and is not in any backup: it lives in Backrest's config
+and in your password manager.
 
 ## Not in the backups
 

@@ -97,3 +97,37 @@ glance/config/*.bak.*
 !qbittorrent/config/
 !qbittorrent/config/scripts/
 !qbittorrent/config/scripts/*.py
+
+# Nightly database dumps for the restic snapshot: the script is source, the
+# dumps (./backup/nightly-dumps) and its log stay ignored.
+!backup/nightly-dumps.sh
+
+# Renovate: update pull requests for the pinned images, run weekly by the
+# Gitea Actions runner.
+!renovate.json
+!.gitea/
+!.gitea/workflows/
+!.gitea/workflows/*.yml
+
+# SOPS-encrypted copies of the secret files (.env, */secrets.env, Configarr's
+# secrets.yml). Safe to track in YOUR private copy: only ciphertext.
+# host/secrets.sh keeps them in step with the plaintext files, which stay
+# ignored. This template ships .sops.yaml.example only; .sops.yaml and
+# secrets/ appear once you set it up (README, "Encrypted copies (SOPS)").
+!.sops.yaml
+!secrets/
+!secrets/*.enc
+!host/secrets.sh
+
+# Nginx Proxy Manager helpers (add a proxy host, put one behind single
+# sign-on). They mint a short-lived token inside the NPM container; no
+# credentials in the files.
+!host/npm/
+!host/npm/*.sh
+
+# Scrutiny and Authentik: only the placeholder templates are tracked (matched
+# by !*.example above); scrutiny.yaml and authentik/secrets.env hold tokens
+# and stay ignored.
+!scrutiny/
+!scrutiny/config/
+!authentik/

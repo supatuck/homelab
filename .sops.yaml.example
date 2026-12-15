@@ -1,0 +1,9 @@
+# SOPS rules: everything under secrets/ is encrypted to this age public key.
+# Copy to .sops.yaml and put in YOUR public key (age-keygen prints it; see
+# README, "Encrypted copies (SOPS)"). The matching private key is
+# ~/.config/sops/age/keys.txt; keep a copy in your password manager. Lose both
+# and the encrypted files cannot be read; the plaintext files on the host
+# stay the working copies.
+creation_rules:
+  - path_regex: ^secrets/
+    age: age1replace-with-your-own-public-key

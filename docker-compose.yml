@@ -19,6 +19,13 @@ networks:
         - subnet: 192.0.2.0/24
           gateway: 192.0.2.1
           ip_range: 192.0.2.40/29  # Reserve a small range for Docker
+  # Two closed networks that carry nothing but the filtered Docker API of the
+  # socket proxies in compose.infra.yml. internal = no route out, and only
+  # the few containers that need the API are attached.
+  docker-ro:
+    internal: true
+  docker-ctl:
+    internal: true
 
 volumes:
   # Image/layer store of the Docker daemon inside gitea-runner (dind). A named

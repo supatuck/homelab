@@ -266,17 +266,21 @@ services:
     # Ofelia (https://github.com/mcuadros/ofelia), the scheduler Configarr's
     # docs recommend (Configarr has no built-in schedule). Its only job is to
     # "docker start" the stopped configarr container every Monday 04:00
-    # (6-field cron, seconds first). Needs the Docker socket (read-only mount,
-    # but the API is still root-equivalent). To pause the weekly sync:
+    # (6-field cron, seconds first). Reaches Docker through socket-proxy-ctl
+    # (list, start, restart only) instead of the raw socket. To pause the
+    # weekly sync:
     # docker compose stop configarr-scheduler.
     image: mcuadros/ofelia:0.3.23
     container_name: configarr-scheduler
     restart: unless-stopped
     command: daemon --docker -f label=ofelia.scheduler=configarr
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
       - TZ=${TZ}
+      - DOCKER_HOST=tcp://socket-proxy-ctl:2375
+    networks:
+      - docker-ctl
+    depends_on:
+      - socket-proxy-ctl
     labels:
       ofelia.enabled: "true"
       ofelia.scheduler: "configarr"

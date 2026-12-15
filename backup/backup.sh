@@ -52,7 +52,7 @@ mkdir -p "$STAGING/pg" "$STAGING/sqlite"
 # A container that is simply gone means the stack changed: warn and carry on,
 # so one dropped service cannot take the mirror below down with it. A dump
 # that fails on a container that IS running stays fatal.
-for db in gitea-db calagopus-db jellystat-db; do
+for db in gitea-db calagopus-db jellystat-db authentik-db; do
   if ! docker inspect "$db" >/dev/null 2>&1; then
     log "WARN: $db not present, skipping dump"
     continue
@@ -159,6 +159,11 @@ rsync -rlt --delete --delete-excluded \
   --exclude '/dispatcharr/data/cache/' \
   --exclude '/dispatcharr/data/logs/' \
   --exclude '/jellystat/db/' \
+  --exclude '/authentik/db/' \
+  --exclude '/backrest/cache/' \
+  --exclude '/backrest/restore/' \
+  --exclude '/scrutiny/influxdb/' \
+  --exclude '/backup/nightly-dumps.new/' \
   --exclude '/audiobookshelf/metadata/cache/' \
   --exclude '/audiobookshelf/metadata/logs/' \
   --exclude '/audiobookshelf/metadata/streams/' \

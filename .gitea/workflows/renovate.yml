@@ -1,0 +1,37 @@
+# Weekly check for newer versions of the pinned images. Renovate opens one
+# pull request per image in this repo; nothing on the host changes until a
+# pull request is merged and the stack is updated by hand
+# (git pull && docker compose pull <service> && docker compose up -d <service>).
+# Images on a floating tag (:latest) are not touched; those move with the
+# normal "docker compose pull".
+# Secrets (repo settings > Actions): RENOVATE_TOKEN = access token of the
+# renovate-bot account (write access to this repo); RENOVATE_GITHUB_COM_TOKEN
+# = read-only GitHub token so release notes can be fetched.
+name: renovate
+on:
+  schedule:
+    # Saturday 06:00 UTC; pick your own slot.
+    - cron: "0 6 * * 6"
+  workflow_dispatch:
+  # Also run when the Renovate rules themselves change.
+  push:
+    branches: [master]
+    paths: ["renovate.json", ".gitea/workflows/renovate.yml"]
+
+jobs:
+  renovate:
+    runs-on: ubuntu-latest
+    container: ghcr.io/renovatebot/renovate:latest
+    steps:
+      - name: Run Renovate
+        run: renovate
+        env:
+          RENOVATE_PLATFORM: gitea
+          RENOVATE_ENDPOINT: https://git.example.com/api/v1   # your Gitea
+          RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
+          RENOVATE_GITHUB_COM_TOKEN: ${{ secrets.RENOVATE_GITHUB_COM_TOKEN }}
+          RENOVATE_REPOSITORIES: <owner>/homelab                # this repo on your Gitea
+          RENOVATE_GIT_AUTHOR: "renovate-bot <renovate-bot@example.com>"
+          RENOVATE_ONBOARDING: "false"
+          RENOVATE_REQUIRE_CONFIG: required
+          LOG_LEVEL: info

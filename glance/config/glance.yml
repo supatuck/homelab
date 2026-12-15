@@ -414,6 +414,15 @@ pages:
       - title: Portainer
         url: https://portainer.example.com
         icon: di:portainer
+      - title: Authentik
+        url: https://auth.example.com
+        icon: di:authentik
+      - title: Backrest
+        url: https://backrest.example.com
+        icon: di:backrest
+      - title: Scrutiny
+        url: https://scrutiny.example.com
+        icon: di:scrutiny
       - title: Nginx Proxy Manager
         url: https://npm.example.com
         icon: di:nginx-proxy-manager
@@ -427,6 +436,7 @@ pages:
         icon: di:pterodactyl
     - type: docker-containers
       title: Containers
+      sock-path: tcp://socket-proxy-ro:2375
       hide-by-default: false
     - type: releases
       title: Updates
